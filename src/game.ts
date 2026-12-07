@@ -28,6 +28,25 @@ export function noteName(toneAbs: number): string {
   return `${NOTE_NAMES[midi % 12] ?? '?'}${Math.floor(midi / 12) - 1}`;
 }
 
+/** The first few words of a line, for saying where a seek key landed. */
+function lineWords(line: ChartLine, most = 5): string {
+  const words = line.notes
+    .map((note) => note.text.replace(/~/g, ''))
+    .join('')
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length > 0);
+  if (words.length === 0) return 'the next line';
+  const shown = words.slice(0, most).join(' ');
+  return words.length > most ? `${shown}…` : shown;
+}
+
+/** Seconds as m:ss, for the jump keys. */
+function formatClock(seconds: number): string {
+  const whole = Math.max(0, Math.round(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`;
+}
+
 /** How many seconds of free singing to show while nothing is being sung. */
 const FREE_WINDOW = 6;
 // Land this far before the first note of a line, so the countdown dots show.
@@ -46,6 +65,15 @@ const OUTRO_GRACE = 1.5;
  * under it is the app blaming the singer for its own deafness.
  */
 const NOT_SCORING = 'not scoring';
+/** How long a toast stays up, and how long it takes to fade. */
+const TOAST_MS = 1800;
+const TOAST_FADE_MS = 300;
+/** Amplitude the level meters treat as full. Singing peaks well below 1, and
+ *  the noise gate runs from 0.01 to 0.3, so a 0..1 bar would never move. */
+const LEVEL_FULL = 0.5;
+/** Seconds of nothing at all from a microphone, while a line is running,
+ *  before the screen says so. */
+const UNHEARD_SECONDS = 3;
 const NO_SCORE = '–';
 
 /**
@@ -95,6 +123,14 @@ interface Syllable {
   end: number;
 }
 
+/**
+ * What the game needs from Settings. `threshold` is optional because it is
+ * only used to draw the noise gate on the level meters, and the headless
+ * scoring tests have no use for it.
+ */
+export type GameSettings =
+  Pick<Settings, 'micDelay' | 'difficulty'> & Partial<Pick<Settings, 'threshold'>>;
+
 export interface GameOptions {
   /** null runs the game headless: scoring only, nothing drawn. */
   canvas: HTMLCanvasElement | null;
@@ -104,7 +140,7 @@ export interface GameOptions {
   /** One microphone per singer; a null entry is a singer nobody can hear yet.
    *  Empty means one unheard singer, so there is always something to score. */
   mics: (PitchSource | null)[];
-  settings: Pick<Settings, 'micDelay' | 'difficulty'>;
+  settings: GameSettings;
   /** What to call each singer on the staff. Only shown when there is more
    *  than one of them: with one singer there is nobody to tell them apart
    *  from, and the screen stays as it was. */
@@ -120,7 +156,7 @@ export class Game {
   private prepared: PreparedChart;
   private readonly audio: Playback;
   private readonly video: HTMLVideoElement | null;
-  private readonly settings: Pick<Settings, 'micDelay' | 'difficulty'>;
+  private readonly settings: GameSettings;
   private readonly names: string[];
   private readonly onFinish: (results: SongResult[]) => void;
 
@@ -131,6 +167,13 @@ export class Game {
 
   private running = false;
   private finished = false;
+
+  /** A line of feedback, shown for a moment and then gone: what a seek key
+   *  did, or declined to do, and where the volume went. */
+  private note: { text: string; at: number } | null = null;
+  /** Song time at which each singer was last heard at all, for "not hearing
+   *  you". Set in `update`, so it stops while the song is paused. */
+  private readonly lastHeard: number[] = [];
 
   constructor(options: GameOptions) {
     this.canvas = options.canvas;
@@ -282,6 +325,18 @@ export class Game {
     return true;
   }
 
+  /**
+   * Say something for a moment: what a key just did, or why it did nothing.
+   *
+   * The seek keys were silent — the right arrow declines to skip whenever a
+   * line is close, and the only evidence either way was whether the music
+   * moved, which in an instrumental passage is no evidence at all. Wall clock
+   * rather than song time, so it fades even while the song is paused.
+   */
+  toast(text: string): void {
+    this.note = { text, at: performance.now() };
+  }
+
   /** The one way a song ends: settle what is unsettled, stop, hand over. */
   private finish(): void {
     if (this.finished) return;
@@ -309,6 +364,16 @@ export class Game {
     const singTime = now - this.settings.micDelay / 1000;
     for (const scorer of this.scorers) scorer.advance(singTime);
 
+    // When each singer was last audible at all. Measured in song time, so it
+    // stops while the song is paused, and from the start of the song rather
+    // than from zero, so nobody is accused of silence before they had a turn.
+    const gate = this.settings.threshold ?? 0;
+    this.scorers.forEach((scorer, player) => {
+      if (this.lastHeard[player] === undefined || (scorer.mic?.volume ?? 0) > gate) {
+        this.lastHeard[player] = now;
+      }
+    });
+
     if (this.video) {
       // UScreenSingController.pas:317 — VideoGAP + position, not minus.
       const want = now + this.chart.videoGap;
@@ -331,14 +396,40 @@ export class Game {
    */
   skipGap(): boolean {
     const now = this.audio.currentTime;
-    const lines = this.chart.lines;
-    if (lines.some((line) => now >= line.start - LEAD_IN && now <= line.end)) return false;
-
-    const index = lines.findIndex((line) => line.start > now);
-    const next = lines[index];
-    if (!next || next.start - now < MIN_SKIPPABLE_GAP) return false;
-    this.seek(this.lineEntryTime(index));
+    const target = this.skippable(now);
+    if (!target) {
+      // Past the last word there is nothing to say: `finishOutro` takes this
+      // key and shows the score.
+      if (this.chart.lines.some((line) => line.start > now)) {
+        this.toast(this.midLine(now)
+          ? 'nothing to skip — you are mid-line'
+          : 'nothing to skip — the next line is coming');
+      }
+      return false;
+    }
+    this.seek(this.lineEntryTime(target.index));
+    this.toast(`skipped to: ${lineWords(target.line)}`);
     return true;
+  }
+
+  /** Is a line being sung, or about to be? */
+  private midLine(now: number): boolean {
+    return this.chart.lines.some((line) => now >= line.start - LEAD_IN && now <= line.end);
+  }
+
+  /**
+   * The line the right arrow would skip to and how long until it starts, or
+   * null when there is nothing to skip. One definition, used by the key and by
+   * the screen that offers it, so the screen can never advertise a skip the
+   * key then refuses.
+   */
+  private skippable(now: number): { index: number; line: ChartLine; until: number } | null {
+    if (this.midLine(now)) return null;
+    const index = this.chart.lines.findIndex((line) => line.start > now);
+    const line = this.chart.lines[index];
+    if (!line) return null;
+    const until = line.start - now;
+    return until < MIN_SKIPPABLE_GAP ? null : { index, line, until };
   }
 
   /** Swap one singer's microphone without interrupting the song. */
@@ -380,6 +471,9 @@ export class Game {
   /** Jump a fixed distance through the song, for finding a spot quickly. */
   jump(seconds: number): void {
     this.seek(this.audio.currentTime + seconds);
+    const at = this.audio.currentTime;
+    const sign = seconds < 0 ? '−' : '+';
+    this.toast(`${sign}${formatClock(Math.abs(seconds))} → ${formatClock(at)}`);
   }
 
   /**
@@ -405,10 +499,13 @@ export class Game {
       // Strictly behind where we are, so a repeated press keeps moving back.
       if (entry < now - 0.3) {
         this.seek(entry);
+        const line = this.chart.lines[index];
+        this.toast(line ? `back to: ${lineWords(line)}` : 'back to the top');
         return;
       }
     }
     this.seek(Math.max(this.chart.start, 0));
+    this.toast('back to the top');
   }
 
   /**
@@ -516,13 +613,181 @@ export class Game {
       const scorer = this.scorers[player];
       if (!scorer) return;
       this.drawStaff(ctx, rect, line, now, player, scorer);
-      if (staves.length > 1) this.drawStaffLabel(ctx, rect, h, player, scorer);
+      if (staves.length > 1) this.drawStaffLabel(ctx, rect, h, player, scorer, now);
     });
     // The staff keeps the last line and the trail just sung on it; the lyrics
     // give way, because the words are done and a frozen line reads as a hang.
     if (this.inOutro(now)) this.drawOutro(ctx, w, h, now);
     else this.drawLyrics(ctx, w, h, lineIndex, now);
     this.drawHud(ctx, w, h, now);
+    this.drawGapWait(ctx, w, h, now);
+    this.drawToast(ctx, w, h);
+    // Over everything, because nothing else matters while the song is stopped.
+    if (this.paused) this.drawPaused(ctx, w, h);
+  }
+
+  /**
+   * A long wait with nothing to sing: say how long, and that the right arrow
+   * will take you past it. Twenty seconds of intro with a static staff is the
+   * moment people decide the laptop has frozen — and `skipGap` has always been
+   * there, advertised only in a 12px line nobody reads from the sofa.
+   */
+  private drawGapWait(ctx: CanvasRenderingContext2D, w: number, h: number, now: number): void {
+    const target = this.skippable(now);
+    // Under 2.5 s the countdown dots take over, and they say it better.
+    if (!target || target.until < 2.5) return;
+    ctx.textAlign = 'center';
+    ctx.font = `500 ${Math.round(h * 0.026)}px system-ui, -apple-system, sans-serif`;
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.fillText(
+      `starts in ${Math.ceil(target.until)}s · → skip ahead`,
+      w / 2,
+      h * 0.705,
+      w * 0.9,
+    );
+    ctx.textAlign = 'left';
+  }
+
+  /**
+   * What a key just did, or why it did nothing. Bottom centre, above the
+   * progress bar, on its own plate so it is legible over a music video.
+   */
+  private drawToast(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    const note = this.note;
+    if (!note) return;
+    const age = performance.now() - note.at;
+    if (age > TOAST_MS) {
+      this.note = null;
+      return;
+    }
+
+    const fontSize = Math.round(h * 0.024);
+    ctx.font = `500 ${fontSize}px system-ui, -apple-system, sans-serif`;
+    const width = ctx.measureText(note.text).width;
+    const padX = fontSize * 0.9;
+    const padY = fontSize * 0.55;
+    const y = h * 0.905;
+
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, (TOAST_MS - age) / TOAST_FADE_MS);
+    ctx.fillStyle = 'rgba(8, 10, 24, 0.82)';
+    roundRect(ctx, w / 2 - width / 2 - padX, y - fontSize / 2 - padY,
+      width + padX * 2, fontSize + padY * 2, (fontSize + padY * 2) / 2);
+    ctx.fill();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.fillText(note.text, w / 2, y);
+    ctx.restore();
+    ctx.textAlign = 'left';
+  }
+
+  /**
+   * Paused. The loop keeps running and redrawing the same frame, so without
+   * this the screen simply froze: from three metres away that is a laptop that
+   * has died, with no word about why or how to get going again. It doubles as
+   * the key map, which is why `?` opens it.
+   */
+  private drawPaused(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    ctx.fillStyle = 'rgba(5, 6, 15, 0.78)';
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `800 ${Math.round(h * 0.085)}px system-ui, -apple-system, sans-serif`;
+    ctx.fillText('Paused', w / 2, h * 0.24);
+
+    const headers = this.chart.headers;
+    const artist = headers.ARTIST ?? '';
+    const title = headers.TITLE ?? '';
+    const song = artist && title ? `${artist} — ${title}` : title || artist;
+    if (song) {
+      ctx.font = `500 ${Math.round(h * 0.029)}px system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.fillText(song, w / 2, h * 0.32, w * 0.8);
+    }
+
+    // Big enough to read from the sofa, which the 12px hints line never was.
+    const keys: [string, string][] = [
+      ['Space', 'carry on singing'],
+      ['←', 'back to the line just sung'],
+      ['→', 'skip ahead · the score, once the words are done'],
+      ['< >', 'a minute back or forward'],
+      ['↑ ↓', 'turn the music down or up'],
+      ['S', 'settings — microphones and names'],
+      ['F', 'full screen'],
+      ['Esc', 'finish and show the score'],
+    ];
+    const size = Math.round(h * 0.024);
+    const step = size * 1.75;
+    const top = h * 0.45;
+    ctx.font = `600 ${size}px system-ui, -apple-system, sans-serif`;
+    const keyWidth = Math.max(...keys.map(([key]) => ctx.measureText(key).width));
+    const column = w / 2 - keyWidth / 2 - size * 0.6;
+
+    keys.forEach(([key, what], row) => {
+      const y = top + row * step;
+      ctx.textAlign = 'right';
+      ctx.font = `600 ${size}px system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      ctx.fillText(key, column + keyWidth, y);
+      ctx.textAlign = 'left';
+      ctx.font = `400 ${size}px system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.fillText(what, column + keyWidth + size, y);
+    });
+    ctx.textAlign = 'left';
+  }
+
+  /**
+   * How loud this singer is, with the noise gate marked, and a word when
+   * nothing at all is arriving. `Mic.volume` was written on every worklet
+   * message and read by nothing, so the commonest failure in the room — a
+   * microphone that is live but muted at the switch, or too quiet for the gate
+   * — was invisible until the song ended on zero.
+   */
+  private drawLevel(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    width: number,
+    h: number,
+    player: number,
+    scorer: Scorer,
+    now: number,
+    align: 'left' | 'right' = 'left',
+  ): void {
+    if (scorer.mic === null) return;          // nothing to show: not scoring
+    const height = Math.max(3, h * 0.006);
+    const level = Math.min(1, (scorer.mic.volume ?? 0) / LEVEL_FULL);
+    const gate = Math.min(1, (this.settings.threshold ?? 0) / LEVEL_FULL);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.14)';
+    roundRect(ctx, x, y, width, height, height / 2);
+    ctx.fill();
+    if (level > 0.01) {
+      // Above the gate it is being heard; below it, it is silence as far as the
+      // scoring is concerned, and that is worth seeing.
+      ctx.fillStyle = level > gate ? coloursFor(player).hit : 'rgba(255,255,255,0.3)';
+      roundRect(ctx, x, y, Math.max(width * level, height), height, height / 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.fillRect(x + width * gate, y - height * 0.6, 1.5, height * 2.2);
+
+    const silence = now - (this.lastHeard[player] ?? now);
+    if (silence > UNHEARD_SECONDS && this.midLine(now)) {
+      ctx.font = `500 ${Math.round(h * 0.021)}px system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = '#fbbf24';
+      const who = this.scorers.length > 1 ? this.nameOf(player) : 'you';
+      // Anchored on whichever end the meter is anchored to, or the warning
+      // runs off the screen it is warning on.
+      ctx.textAlign = align;
+      ctx.fillText(`not hearing ${who} — press S`, align === 'left' ? x : x + width,
+        y + height + h * 0.024);
+      ctx.textAlign = 'left';
+    }
   }
 
   /** Map a line's beats across the staff width and its tones over its height. */
@@ -569,6 +834,7 @@ export class Game {
     h: number,
     player: number,
     scorer: Scorer,
+    now: number,
   ): void {
     const colours = coloursFor(player);
     const y = staff.y - h * 0.036;
@@ -581,7 +847,13 @@ export class Game {
     ctx.fill();
     ctx.textAlign = 'left';
     ctx.font = `650 ${Math.round(h * 0.03)}px system-ui, -apple-system, sans-serif`;
-    ctx.fillText(this.nameOf(player), staff.x + dot * 3.6, y);
+    const nameX = staff.x + dot * 3.6;
+    const name = this.nameOf(player);
+    ctx.fillText(name, nameX, y);
+    // Their level, right where their name is: the answer to "can it hear me?"
+    // next to the answer to "which one am I?".
+    this.drawLevel(ctx, nameX + ctx.measureText(name).width + h * 0.02,
+      y - h * 0.003, h * 0.085, h, player, scorer, now);
 
     ctx.textAlign = 'right';
     const right = staff.x + staff.w;
@@ -971,6 +1243,8 @@ export class Game {
       const rating = silent ? NOT_SCORING : solo.ratingSoFar;
       if (rating !== null) ctx.fillText(rating, right, top + h * 0.065);
       ctx.textAlign = 'left';
+      const width = h * 0.1;
+      this.drawLevel(ctx, right - width, top + h * 0.09, width, h, 0, solo, now, 'right');
     }
 
     // Against the whole song, outro included: a bar that filled at the last

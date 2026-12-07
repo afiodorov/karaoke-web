@@ -1,17 +1,18 @@
 import './style.css';
 import { parseChart } from './parser';
 import { Mic } from './mic';
-import { Game, playerColour } from './game';
+import { Game, noteName, playerColour } from './game';
 import { MANIFEST_VERSION } from './types';
 import type { Difficulty, Manifest, Settings, SongEntry, SongResult } from './types';
 
 const SETTINGS_KEY = 'sing.settings.v1';
 const GAPS_KEY = 'sing.gaps.v1';
+const BESTS_KEY = 'sing.best.v1';
 
 const DEFAULTS: Settings = {
   deviceId: '', singerName: '', secondSinger: false, secondDeviceId: '',
   secondSingerName: '',
-  difficulty: 1, micDelay: 60, threshold: 0.05,
+  difficulty: 1, micDelay: 60, threshold: 0.05, volume: 1,
   echoCancellation: true, showVideo: true, practice: false, tuning: false,
 };
 
@@ -124,9 +125,208 @@ async function openMic(player: number): Promise<MicAttempt> {
   }
 }
 
+/**
+ * What a microphone failure means, and what to do about it.
+ *
+ * The screen used to show the raw DOMException name — "No microphone
+ * (OverconstrainedError) — not scoring" — which is no use to anybody holding
+ * a microphone in a living room. `short` is for the per-singer line, where
+ * there is room for two words; `advice` is a sentence that can be acted on.
+ */
+function micTrouble(problem: string): { short: string; advice: string } {
+  switch (problem) {
+    case 'NotAllowedError': return {
+      short: 'blocked',
+      advice: 'Chrome is blocking the microphone. Click the camera icon in the address bar and allow it.',
+    };
+    case 'NotFoundError': return {
+      short: 'none found',
+      advice: 'No microphone was found. Plug one in, then press S.',
+    };
+    case 'OverconstrainedError': return {
+      short: 'gone',
+      advice: 'That microphone is no longer there. Press S and pick another.',
+    };
+    case 'NotReadableError': return {
+      short: 'in use',
+      advice: 'Another app is holding the microphone. Close it, then press S.',
+    };
+    default: return {
+      short: problem,
+      advice: `The microphone could not be opened (${problem}). Press S to pick another.`,
+    };
+  }
+}
+
 function stopMics(): void {
   for (const attempt of micAttempts) attempt.mic?.stop();
   micAttempts = [];
+}
+
+/* -------------------------------- bests -------------------------------- */
+
+/** The best score this browser has seen for one song. */
+interface Best {
+  score: number;
+  /** Who sang it, if they had given a name. */
+  name: string;
+  /** ISO date, so the card can say when without storing a format. */
+  when: string;
+}
+
+/**
+ * Best scores, by song id. Kept per browser, like the settings and the gap
+ * corrections, which makes this "your best on this device" and not a household
+ * leaderboard — three browsers share nothing. Validated on the way in: a
+ * hand-edited or half-written store must not take the song list down with it.
+ */
+function loadBests(): Record<string, Best> {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(BESTS_KEY) ?? '{}');
+    if (typeof stored !== 'object' || stored === null) return {};
+    const out: Record<string, Best> = {};
+    for (const [id, value] of Object.entries(stored as Record<string, unknown>)) {
+      if (typeof value !== 'object' || value === null) continue;
+      const row = value as Record<string, unknown>;
+      const score = row.score;
+      if (typeof score !== 'number' || !Number.isFinite(score) || score <= 0) continue;
+      out[id] = {
+        score: Math.round(score),
+        name: typeof row.name === 'string' ? row.name.slice(0, 16) : '',
+        when: typeof row.when === 'string' ? row.when.slice(0, 10) : '',
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+let bests = loadBests();
+
+/**
+ * Record a run, if it deserves to be recorded: the song has to have been sung
+ * through, and by somebody the app could actually hear, or the table fills up
+ * with the zeroes of practice runs and dead microphones.
+ *
+ * Returns what the card should say about it.
+ */
+function recordBest(
+  song: SongEntry,
+  results: SongResult[],
+  heard: boolean[],
+  stoppedEarly: boolean,
+): { previous: Best | null; beaten: boolean; score: number } | null {
+  if (stoppedEarly) return null;
+  const scored = results
+    .map((result, player) => ({ result, player }))
+    .filter(({ player }) => heard[player] !== false);
+  if (scored.length === 0) return null;
+
+  const winner = scored.reduce((a, b) => (b.result.total > a.result.total ? b : a));
+  const score = winner.result.total;
+  if (score <= 0) return null;
+  const previous = bests[song.id] ?? null;
+  const beaten = previous === null || score > previous.score;
+  if (beaten) {
+    bests = {
+      ...bests,
+      [song.id]: {
+        score,
+        name: chosenName(winner.player),
+        when: new Date().toISOString().slice(0, 10),
+      },
+    };
+    try {
+      localStorage.setItem(BESTS_KEY, JSON.stringify(bests));
+    } catch { /* a full or disabled store must not spoil the song */ }
+  }
+  return { previous, beaten, score };
+}
+
+/** The line under the totals: is this the best this song has had here? */
+function showBest(song: SongEntry | null, record: ReturnType<typeof recordBest>): void {
+  const line = element('result-best');
+  if (!song || !record) {
+    line.hidden = true;
+    return;
+  }
+  line.hidden = false;
+  const { previous, beaten, score } = record;
+  const who = (best: Best): string => (best.name ? ` by ${best.name}` : '');
+  if (previous === null) {
+    line.textContent = `First score for this song: ${number(score)} to beat.`;
+  } else if (beaten) {
+    line.textContent = `New best — ${number(score - previous.score)} up on ${number(previous.score)}${who(previous)}.`;
+  } else {
+    line.textContent = `Best here: ${number(previous.score)}${who(previous)}.`;
+  }
+  line.classList.toggle('new-best', beaten);
+}
+
+/* -------------------------------- queue -------------------------------- */
+
+/**
+ * Who is singing next. In memory only, on purpose: the evening is its
+ * lifetime, and a queue from last Saturday turning up on a Tuesday would be
+ * worse than no queue at all.
+ */
+const queue: SongEntry[] = [];
+
+function enqueue(song: SongEntry): void {
+  if (queue.some((queued) => queued.id === song.id)) {
+    game?.toast('already in the queue');
+    element('preview-hint').textContent = 'already queued · Enter to sing it now';
+    return;
+  }
+  queue.push(song);
+  renderQueue();
+  renderGrid();
+}
+
+function dequeue(id: string): void {
+  const at = queue.findIndex((song) => song.id === id);
+  if (at >= 0) queue.splice(at, 1);
+  renderQueue();
+  renderGrid();
+}
+
+/** Take the next song off the queue and sing it. */
+function startNextUp(): void {
+  const next = queue.shift();
+  if (!next) return;
+  renderQueue();
+  renderGrid();
+  void startSong(next);
+}
+
+function renderQueue(): void {
+  const strip = element('queue');
+  strip.hidden = queue.length === 0;
+  strip.textContent = '';
+  if (queue.length === 0) return;
+
+  const label = document.createElement('span');
+  label.className = 'queue-label';
+  label.textContent = 'Up next';
+  strip.append(label);
+
+  queue.forEach((song, index) => {
+    const chip = document.createElement('span');
+    chip.className = 'queued';
+    const position = document.createElement('b');
+    position.textContent = String(index + 1);
+    const name = document.createElement('span');
+    name.textContent = `${song.artist} — ${song.title}`;
+    const drop = document.createElement('button');
+    drop.className = 'drop';
+    drop.title = `Take ${song.title} out of the queue`;
+    drop.setAttribute('aria-label', drop.title);
+    drop.textContent = '×';
+    drop.addEventListener('click', () => dequeue(song.id));
+    chip.append(position, name, drop);
+    strip.append(chip);
+  });
 }
 
 /* ------------------------------- browser ------------------------------- */
@@ -261,6 +461,37 @@ function songCard(song: SongEntry, index: number): HTMLButtonElement {
     badge.textContent = 'video';
     tags.append(badge);
   }
+  // The range this chart asks for, so somebody can pick a song they can
+  // actually reach. minTone/maxTone were parsed, carried in the manifest, and
+  // read by nothing. Chart tone 0 is middle C (MIDI 60); the note namer counts
+  // from C2 (MIDI 36), hence the 24.
+  if (song.minTone + 24 >= 0) {
+    const range = document.createElement('span');
+    range.textContent = `${noteName(song.minTone + 24)}–${noteName(song.maxTone + 24)}`;
+    tags.append(range);
+  }
+  // Half the words of a duet are the other singer's part, and this app sings
+  // the first one. Better said on the card than discovered mid-song.
+  if (song.players > 1) {
+    const duet = document.createElement('span');
+    duet.textContent = 'duet (part 1)';
+    tags.append(duet);
+  }
+  const best = bests[song.id];
+  if (best) {
+    const badge = document.createElement('span');
+    badge.textContent = `best ${number(best.score)}`;
+    tags.append(badge);
+  }
+
+  const place = queue.findIndex((queued) => queued.id === song.id);
+  if (place >= 0) {
+    const badge = document.createElement('span');
+    badge.className = 'queued-at';
+    badge.textContent = String(place + 1);
+    badge.title = `${place + 1} in the queue`;
+    card.append(badge);
+  }
 
   card.append(image, meta);
   // Tabbing to a card preselects it, so the selection is always whatever the
@@ -281,6 +512,33 @@ function songCard(song: SongEntry, index: number): HTMLButtonElement {
   return card;
 }
 
+/**
+ * Nothing matched. An empty grid said it only through "0 of 137 songs" in 13px
+ * grey, and with chips on you could not tell whether it was the search or the
+ * language filter that had emptied the room.
+ */
+function nothingFound(): HTMLElement {
+  const empty = document.createElement('div');
+  empty.className = 'empty';
+  const languages = [...chosenLanguages].join(' and ');
+  const said = document.createElement('p');
+  said.textContent = searchTerm && languages
+    ? `Nothing matches “${searchTerm}” in ${languages}.`
+    : searchTerm ? `Nothing matches “${searchTerm}”.`
+      : `No songs in ${languages || 'this library'}.`;
+  const clear = document.createElement('button');
+  clear.textContent = 'Clear the search and the filters';
+  clear.addEventListener('click', () => {
+    chosenLanguages.clear();
+    searchTerm = '';
+    element<HTMLInputElement>('search').value = '';
+    renderLanguages();
+    renderGrid();
+  });
+  empty.append(said, clear);
+  return empty;
+}
+
 function renderGrid(): void {
   shown = songs.filter(wanted);
   selectedCard = null;
@@ -291,6 +549,7 @@ function renderGrid(): void {
   const grid = element('grid');
   grid.textContent = '';
   for (const [index, song] of shown.entries()) grid.append(songCard(song, index));
+  if (shown.length === 0) grid.append(nothingFound());
 
   element('count').textContent = `${shown.length} of ${songs.length} songs`;
 
@@ -492,7 +751,9 @@ async function startPreview(song: SongEntry): Promise<void> {
   } catch {
     // Autoplay refused — no keystroke has reached this page yet. The cover or
     // the video still stands in, and the song plays the moment it is chosen.
-    if (token === previewToken) showPreviewBar(song, 'the browser is holding the sound back');
+    if (token === previewToken) {
+      showPreviewBar(song, 'the browser blocked the sound — click the page once');
+    }
     return;
   }
   if (token !== previewToken) return;
@@ -507,7 +768,8 @@ function fadeIn(audio: HTMLAudioElement, token: number): void {
   previewFade = setInterval(() => {
     if (token !== previewToken) return;
     elapsed += step;
-    audio.volume = Math.min(PREVIEW_VOLUME, (elapsed / PREVIEW_FADE_MS) * PREVIEW_VOLUME);
+    const ceiling = PREVIEW_VOLUME * settings.volume;
+    audio.volume = Math.min(ceiling, (elapsed / PREVIEW_FADE_MS) * ceiling);
     if (elapsed >= PREVIEW_FADE_MS && previewFade !== null) {
       clearInterval(previewFade);
       previewFade = null;
@@ -542,6 +804,7 @@ function stopPreview(): void {
 
   element('preview-stage').classList.remove('on');
   element('preview-bar').hidden = true;
+  element('preview-bar').classList.remove('hushed');
   // Clearing src does not abort the resource already selected: load() does.
   // Otherwise the video of a song nobody chose keeps downloading all evening.
   for (const id of ['preview-audio', 'preview-video']) {
@@ -615,6 +878,25 @@ function browseKey(event: KeyboardEvent): boolean {
     return false;
   }
 
+  // Type to search, the way a TV list does. Every letter but two was dead
+  // here, and the two that were not did something startling: "s" opened
+  // Settings and "f" went full screen, so typing a name from the grid was
+  // impossible and reaching the search box meant the mouse. Those two keep
+  // their jobs behind Shift on this screen; everywhere else they are as they
+  // were. Space is not a character here — it hushes the preview.
+  if (event.key === '/' || (event.key.length === 1 && event.key !== ' '
+    && !(event.shiftKey && (event.key === 'S' || event.key === 'F')))) {
+    const search = element<HTMLInputElement>('search');
+    event.preventDefault();
+    if (event.key !== '/') {
+      search.value += event.key;
+      searchTerm = search.value.trim().toLowerCase();
+      renderGrid();
+    }
+    search.focus();
+    return true;
+  }
+
   switch (event.key) {
     case 'ArrowRight': event.preventDefault(); return nudge(1);
     case 'ArrowLeft': event.preventDefault(); return nudge(-1);
@@ -622,7 +904,16 @@ function browseKey(event: KeyboardEvent): boolean {
     case 'ArrowUp': event.preventDefault(); return nudge(-gridColumns());
     case 'Home': event.preventDefault(); return jump(0);
     case 'End': event.preventDefault(); return jump(shown.length - 1);
-    case 'Enter':
+    case 'Enter': {
+      const song = shown[at];
+      // Shift+Enter puts it in the queue instead of singing it: a printable
+      // key cannot be the queue key any more, now that every printable key
+      // types into the search box.
+      if (event.shiftKey) {
+        event.preventDefault();
+        if (song) enqueue(song);
+        return true;
+      }
       // A focused chip or card is a button, and the browser's own click on it
       // already does the right thing.
       if (event.target instanceof HTMLButtonElement) return false;
@@ -630,6 +921,7 @@ function browseKey(event: KeyboardEvent): boolean {
       event.preventDefault();
       startSelected();
       return true;
+    }
     case ' ':
       // A card has the focus almost every time this is pressed, and Space on a
       // focused button would launch the song. Here it means "quiet down".
@@ -803,12 +1095,30 @@ function tapToSet(): void {
   retune(gapOffset + delta, 'tapped');
 }
 
+/**
+ * Say what is being waited for.
+ *
+ * Between Enter and the first note there is a chart to fetch, a microphone to
+ * open — Chrome's own permission prompt appears over the song list, with
+ * nothing to explain why — and a track to load, which on household wifi is
+ * several seconds. All of it used to happen on a silent, motionless song list,
+ * and the natural reading is that Enter did nothing.
+ */
+function showPreparing(song: SongEntry, what: string): void {
+  const bar = element('preview-bar');
+  bar.hidden = false;
+  bar.classList.add('hushed');            // the bars are not playing anything
+  element('preview-song').textContent = `${song.artist} — ${song.title}`;
+  element('preview-hint').textContent = what;
+}
+
 async function startSong(song: SongEntry): Promise<void> {
   const token = ++startToken;
   const superseded = (): boolean => token !== startToken;
 
   stopSong();
   stopPreview();        // before the microphone opens, or the preview is sung
+  showPreparing(song, 'getting it ready…');
   hideNotice();
   currentSong = song;
 
@@ -828,6 +1138,7 @@ async function startSong(song: SongEntry): Promise<void> {
 
   const audio = element<HTMLAudioElement>('audio');
   audio.src = songUrl(song, song.audio);
+  audio.volume = settings.volume;
 
   const video = element<HTMLVideoElement>('video');
   const image = element<HTMLImageElement>('backdrop-image');
@@ -854,6 +1165,7 @@ async function startSong(song: SongEntry): Promise<void> {
     // One at a time: two getUserMedia calls in flight at once makes Chrome's
     // permission prompts race, and a failure has to be attributed to the
     // singer it belongs to.
+    showPreparing(song, 'asking for the microphone — say yes');
     const opened: MicAttempt[] = [];
     for (let player = 0; player < singerCount(); player += 1) {
       opened.push(await openMic(player));
@@ -866,17 +1178,23 @@ async function startSong(song: SongEntry): Promise<void> {
     showMicState();
   }
 
-  showScreen('sing');
+  showScreen('sing');                     // which hides the preparing line
+  const loading = element('loading');
+  loading.textContent = 'loading the track…';
+  loading.hidden = false;
 
   try {
     await mediaReady(audio);
   } catch (error) {
+    loading.hidden = true;
     if (superseded()) return;
     abandonSong(song, error);
     return;
   }
+  loading.hidden = true;
   if (superseded()) return;
 
+  showHints();
   game = new Game({
     canvas: element<HTMLCanvasElement>('stage'),
     chart,
@@ -909,9 +1227,15 @@ function endSongEarly(): void {
 /** Give up on a song that cannot be played, and say why. */
 function abandonSong(song: SongEntry, error: unknown): void {
   stopSong();
+  element('loading').hidden = true;
   showScreen('browse');
   const reason = error instanceof Error ? error.message : String(error);
   showNotice(`Could not play "${song.artist} — ${song.title}": ${reason}.`);
+  // The notice lives at the top of the list, and the list is scrolled to
+  // wherever the selection was, so on its own it is invisible — from where the
+  // user is looking, Enter did nothing at all. The bar is where they are
+  // looking.
+  showPreparing(song, `could not be played — ${reason}`);
 }
 
 function stopSong(): void {
@@ -940,6 +1264,7 @@ function showResult(results: SongResult[], stoppedEarly = false): void {
   // because nothing reached the app — and a card reading "Tone Deaf / 0" for
   // that is the app blaming them for its own deafness.
   const heard = results.map((_, player) => micAttempts[player]?.mic != null);
+  const problems = results.map((_, player) => micAttempts[player]?.problem ?? null);
   stopMics();
   const first = results[0];
   if (!first) return;
@@ -955,16 +1280,36 @@ function showResult(results: SongResult[], stoppedEarly = false): void {
   // has given a name still gets to see it.
   element('result-who').hidden = second === undefined && chosenName(0) === '';
   element('result-player-2').hidden = second === undefined;
-  fillResultColumn(0, first, heard[0] !== false);
-  if (second) fillResultColumn(1, second, heard[1] !== false);
+  fillResultColumn(0, first, heard[0] !== false, problems[0] ?? null);
+  if (second) fillResultColumn(1, second, heard[1] !== false, problems[1] ?? null);
   showWinner(results, heard);
+  showBest(currentSong, currentSong ? recordBest(currentSong, results, heard, stoppedEarly) : null);
+  renderGrid();                       // the card's "best" badge may have moved
+
+  // Whoever is next, if anybody is: the argument about whose turn it is was
+  // settled when the song was queued, so the card can just say it.
+  const next = queue[0];
+  const nextUp = element('next-up');
+  const again = element('again');
+  nextUp.hidden = next === undefined;
+  again.className = next === undefined ? 'primary' : 'ghost';
+  if (next) nextUp.textContent = `Next: ${next.artist} — ${next.title}`;
+  element('result-keys').textContent = next
+    ? 'Enter sings the next one · Esc picks another song'
+    : 'Enter sings it again · Esc picks another song';
+
   showScreen('result');
   // The room shouts "again!" and the person holding the microphone is three
   // metres from the laptop: Enter has to do something.
-  element('again').focus();
+  (next ? nextUp : again).focus();
 }
 
-function fillResultColumn(player: number, result: SongResult, heard: boolean): void {
+function fillResultColumn(
+  player: number,
+  result: SongResult,
+  heard: boolean,
+  problem: string | null,
+): void {
   const suffix = player === 0 ? '' : '-2';
   const who = element(`result-who${suffix}`);
   who.textContent = singerName(player);
@@ -985,7 +1330,7 @@ function fillResultColumn(player: number, result: SongResult, heard: boolean): v
   if (!heard) {
     note.textContent = settings.practice
       ? 'Practice mode was on, so nothing was scored.'
-      : `${singerName(player)}'s microphone was not working. Press S to pick another.`;
+      : micTrouble(problem ?? 'unknown error').advice;
     return;
   }
   element(`result-notes${suffix}`).textContent = number(result.notes);
@@ -1041,7 +1386,7 @@ function updateMicVisibility(): void {
  * two singers it also hid which of them was not being heard.
  */
 function micDescription(attempt: MicAttempt): string {
-  if (attempt.problem !== null) return `none (${attempt.problem})`;
+  if (attempt.problem !== null) return `none (${micTrouble(attempt.problem).short})`;
   return (attempt.mic ? deviceName(attempt.mic.label) : '') || 'live';
 }
 
@@ -1049,7 +1394,7 @@ function micDescription(attempt: MicAttempt): string {
 function showOneMicState(micState: HTMLElement): boolean {
   const only = micAttempts[0];
   if (!only || only.problem !== null) {
-    micState.textContent = `No microphone (${only?.problem ?? 'unknown error'}) — not scoring`;
+    micState.textContent = micTrouble(only?.problem ?? 'unknown error').advice;
     return false;
   }
   const name = only.mic ? deviceName(only.mic.label) : '';
@@ -1138,6 +1483,36 @@ async function applyMicDevice(player: number): Promise<void> {
   micAttempts[player] = opened;
   game.setMic(opened.mic, player);
   showMicState();
+}
+
+/**
+ * Turn the music down, or up. The laptop is across the room and its own volume
+ * keys are nowhere near the person holding the microphone, and these two keys
+ * did nothing at all while a song was playing.
+ */
+function nudgeVolume(step: number): void {
+  const audio = element<HTMLAudioElement>('audio');
+  settings.volume = Math.min(1, Math.max(0, Math.round((settings.volume + step) * 10) / 10));
+  audio.volume = settings.volume;
+  saveSettings();
+  game?.toast(settings.volume === 0
+    ? 'music off'
+    : `music ${Math.round(settings.volume * 100)}%`);
+}
+
+/**
+ * The key hints are a reminder, not furniture: they fade once the song is
+ * under way, and any keypress brings them back for a few seconds. The paused
+ * panel carries the full list, at a size that can be read from the sofa.
+ */
+let hintsTimer: ReturnType<typeof setTimeout> | null = null;
+
+function showHints(): void {
+  const hints = document.querySelector<HTMLElement>('.hints');
+  if (!hints) return;
+  hints.classList.remove('faded');
+  if (hintsTimer !== null) clearTimeout(hintsTimer);
+  hintsTimer = setTimeout(() => hints.classList.add('faded'), 6000);
 }
 
 /** True when Settings paused the song, so closing it can start things again. */
@@ -1375,7 +1750,18 @@ async function main(): Promise<void> {
     }
   });
   element('again').addEventListener('click', () => { if (currentSong) void startSong(currentSong); });
+  // The only touch target on the sing screen was Finish, so a phone singer
+  // could not pause at all. Tapping the picture is what a video player does.
+  element('stage').addEventListener('click', () => {
+    game?.togglePause();
+    showHints();
+  });
   element('to-list').addEventListener('click', () => { stopSong(); showScreen('browse'); });
+  element('next-up').addEventListener('click', startNextUp);
+  element('queue-add').addEventListener('click', () => {
+    const song = shown[selectedIndex()];
+    if (song) enqueue(song);
+  });
 
   document.addEventListener('keydown', (event) => {
     // While Settings is open its own controls own the keyboard: arrows move
@@ -1396,7 +1782,8 @@ async function main(): Promise<void> {
     // focus has gone elsewhere.
     if (onResult && event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault();
-      if (currentSong) void startSong(currentSong);
+      if (queue.length > 0) startNextUp();
+      else if (currentSong) void startSong(currentSong);
       return;
     }
     if (event.key === 'Escape') {
@@ -1408,13 +1795,16 @@ async function main(): Promise<void> {
       return;
     }
     // Settings mid-song, so the microphone can be changed without stopping.
+    // On the song list only the Shift form arrives here: plain `s` is the
+    // first letter of "Shakira" and goes to the search box.
     if (event.key === 's' || event.key === 'S') {
       event.preventDefault();
       openSettings();
       return;
     }
 
-    // Fullscreen works from the song list too, not just mid-song.
+    // Full screen works from the song list too, as Shift+F there — plain `f`
+    // belongs to "Fallin'" now.
     if (event.key === 'f' || event.key === 'F') {
       event.preventDefault();
       if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
@@ -1423,6 +1813,25 @@ async function main(): Promise<void> {
     }
 
     if (!singing || !game) return;
+    showHints();                     // a key was pressed: the reminder is due
+
+    // The key map, which is the paused panel: it is the one place the keys are
+    // big enough to read from across the room.
+    if (event.key === '?' || event.key === 'h' || event.key === 'H') {
+      event.preventDefault();
+      game.togglePause();          // again to put it away and carry on
+      return;
+    }
+    if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      nudgeVolume(0.1);
+      return;
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      nudgeVolume(-0.1);
+      return;
+    }
 
     // Only swallow these while singing: on the result screen Space has to keep
     // activating the focused button, and the arrows have to scroll.
@@ -1480,6 +1889,7 @@ async function main(): Promise<void> {
   }
   songs = manifest.songs;
   renderLanguages();
+  renderQueue();
   renderGrid();
 }
 

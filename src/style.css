@@ -51,6 +51,41 @@ html, body {
 .chip.on small { opacity: 0.65; }
 .filter-hint { margin-left: auto; color: var(--muted); font-size: 12px; opacity: 0.6; }
 
+/* Who is singing next. Part of the sticky block, so a queue agreed at the top
+   of the list is still visible at the bottom of it. */
+.queue {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  padding: 0 26px 14px;
+}
+.queue[hidden] { display: none; }
+.queue-label {
+  color: var(--muted); font-size: 11px; text-transform: uppercase;
+  letter-spacing: 0.09em;
+}
+.queued {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 5px 6px 5px 10px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--panel); font-size: 13px;
+}
+.queued b {
+  color: var(--accent); font-variant-numeric: tabular-nums; font-size: 11.5px;
+}
+.queued .drop {
+  padding: 0; width: 20px; height: 20px; line-height: 1;
+  border-radius: 50%; border: none; background: transparent; color: var(--muted);
+}
+.queued .drop:hover { background: rgba(255,255,255,0.12); color: var(--text); }
+
+/* A queued card carries its place in the queue. */
+.card { position: relative; }
+.card .queued-at {
+  position: absolute; top: 8px; right: 8px; z-index: 1;
+  min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px;
+  background: var(--accent); color: #2a1f00;
+  font-size: 12px; font-weight: 700; line-height: 22px; text-align: center;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+}
+
 /* The preselected song, playing behind the list. */
 .preview-stage {
   position: fixed; inset: 0; z-index: 0; pointer-events: none;
@@ -84,6 +119,9 @@ html, body {
 .preview-bar[hidden] { display: none; }
 .preview-song { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .preview-hint { color: var(--muted); font-size: 12px; white-space: nowrap; }
+/* The mouse and the touch screen's way to queue, since Shift+Enter is not
+   available to either. */
+#queue-add { padding: 3px 10px; font-size: 12px; white-space: nowrap; }
 /* Three bars that bounce while the preview plays, so it is obvious where the
    music is coming from. */
 .bars { display: flex; gap: 2.5px; align-items: flex-end; height: 13px; }
@@ -148,6 +186,11 @@ button:hover { filter: brightness(1.15); }
   scroll-margin: 134px 0 104px;
 }
 .card:hover { transform: translateY(-3px); box-shadow: 0 12px 30px rgba(0,0,0,0.45); }
+
+/* Nothing matched: say which of the two filters emptied the room, and offer to
+   undo both. */
+.empty { grid-column: 1 / -1; text-align: center; padding: 70px 20px; }
+.empty p { color: var(--muted); margin: 0 0 18px; font-size: 15px; }
 
 /* Resting on a song: the rest of the list steps back, leaving the song on deck
    and the video playing behind it. Opacity rather than display, so nothing
@@ -229,6 +272,12 @@ button:hover { filter: brightness(1.15); }
 .result-note { color: var(--muted); font-size: 13px; margin: 0 auto 24px; max-width: 230px; }
 .result-note[hidden] { display: none; }
 .result-keys { color: var(--muted); font-size: 12px; margin: 16px 0 0; opacity: 0.7; }
+/* Better than last time? The one number a karaoke evening actually argues
+   about. */
+.result-best { color: var(--muted); font-size: 14px; margin: 0 0 20px; }
+.result-best.new-best { color: var(--accent); font-weight: 600; }
+.result-best[hidden] { display: none; }
+#next-up[hidden] { display: none; }
 .breakdown[hidden] { display: none; }
 
 /* Every button says where the keyboard is. The song cards opt out of this —
@@ -278,6 +327,24 @@ dialog label small.warn[hidden] { display: none; }
 #second-mic-row[hidden] { display: none; }
 dialog menu { padding: 0; margin: 22px 0 0; display: flex; justify-content: flex-end; }
 output { color: var(--text); font-variant-numeric: tabular-nums; }
+
+/* "Getting it ready" on the sing screen, while the track loads. */
+.loading {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  padding: 14px 22px; border-radius: 14px;
+  background: rgba(8, 10, 24, 0.82); border: 1px solid var(--line);
+  color: var(--muted); font-size: 15px;
+}
+.loading[hidden] { display: none; }
+
+/* The keys are a reminder, not furniture: they fade out once the song is
+   under way and come back on the next keypress, and the paused panel carries
+   the full list. On a touch screen they are a lie, so they never show. */
+.hints { transition: opacity 0.6s ease; }
+.hints.faded { opacity: 0; }
+@media (hover: none) {
+  .hints { display: none; }
+}
 
 /* Chart tuning badge, shown only when the tuning keys are switched on. */
 .tuning {

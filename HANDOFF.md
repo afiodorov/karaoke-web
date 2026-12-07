@@ -47,6 +47,22 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   `deviceId: {exact: 'default'}` overrides its remembered per-site choice;
   `ideal` loses. Browsers without that pseudo-device reject `exact`, hence the
   fallback in `Mic.systemDefault`.
+- **Every printable key on the song list types into the search box.** Which is
+  why `s` and `f` are Shift+S and Shift+F *there*, and why the queue key is
+  Shift+Enter rather than Q or +: a printable key cannot be a shortcut on that
+  screen any more. On the sing screen nothing changed. This is the other half
+  of the bargain commit 2016f1e struck — it stopped the shortcuts eating what
+  was typed *into* the box; this hands them the keystrokes that arrive before
+  the box has focus.
+- **`update()` may not touch the DOM; `draw()` may not keep state that matters.**
+  The level meters, the "not hearing you" timer and the toasts all respect
+  this: `lastHeard` is written in `update()` from numbers only, and the toast
+  is a string and a wall-clock stamp that `draw()` is free to expire. Reading
+  `PitchSource.volume` in `update()` is fine; drawing it is `draw()`'s job.
+- **The queue is in memory only, and that is deliberate.** Three browsers share
+  nothing, so a persisted queue would reappear on a different evening with
+  nobody in the room who agreed to it. Bests *are* persisted, per browser, and
+  validated on read — a half-written store must not take the song list down.
 - **A singer with no microphone is never scored or rated.** `scorer.mic ===
   null` covers both practice mode and a microphone that failed to open, and the
   canvas draws `–` and "not scoring" for them instead of a number and a

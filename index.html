@@ -22,14 +22,16 @@
     </header>
     <div class="filters">
       <div id="languages" class="chips"></div>
-      <span class="filter-hint">Arrows or a click preview &middot; again to sing</span>
+      <span class="filter-hint">Arrows preview &middot; Enter sings &middot; Shift+Enter queues &middot; type to search</span>
     </div>
+    <div id="queue" class="queue" hidden></div>
   </div>
   <p id="notice" class="notice" hidden></p>
   <div id="grid" class="grid"></div>
   <div id="preview-bar" class="preview-bar" hidden>
     <span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>
     <span id="preview-song" class="preview-song"></span>
+    <button id="queue-add" class="chip">+ Queue</button>
     <span id="preview-hint" class="preview-hint">Enter to sing &middot; Space to hush</span>
   </div>
   <audio id="preview-audio"></audio>
@@ -43,9 +45,10 @@
   <div class="sing-head">
     <button id="quit" class="ghost">Finish</button>
     <span id="now-playing"></span>
-    <span class="hints">&larr; &rarr; skip &middot; &lt; &gt; a minute &middot; Space pause &middot; S settings &middot; F full screen &middot; Esc finish</span>
+    <span class="hints">&larr; &rarr; skip &middot; &uarr; &darr; volume &middot; Space pause &middot; ? keys &middot; Esc finish</span>
     <span id="mic-state" class="mic-state"></span>
   </div>
+  <div id="loading" class="loading" hidden></div>
   <div id="tuning" class="tuning" hidden></div>
   <audio id="audio" preload="auto"></audio>
 </section>
@@ -78,11 +81,13 @@
         </table>
       </div>
     </div>
+    <p id="result-best" class="result-best" hidden></p>
     <div class="row">
+      <button id="next-up" class="primary" hidden></button>
       <button id="again" class="primary">Sing again</button>
       <button id="to-list" class="ghost">Pick another song</button>
     </div>
-    <p class="result-keys">Enter sings it again &middot; Esc picks another song</p>
+    <p id="result-keys" class="result-keys">Enter sings it again &middot; Esc picks another song</p>
   </div>
 </section>
 

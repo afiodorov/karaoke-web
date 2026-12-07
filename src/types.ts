@@ -110,6 +110,9 @@ export interface Settings {
   difficulty: Difficulty;
   /** Milliseconds the microphone lags the speakers. */
   micDelay: number;
+  /** How loud the backing track plays, 0..1. The up and down arrows set it
+   *  while singing, because the laptop is usually across the room. */
+  volume: number;
   /** Peak amplitude below which a window counts as silence. */
   threshold: number;
   echoCancellation: boolean;
@@ -143,6 +146,12 @@ export type PitchMessage =
 
 /** What the mic exposes to the game; lets tests supply a fake. */
 export interface PitchSource {
+  /**
+   * Peak amplitude of the most recent window, 0..1, where the source knows
+   * it. Only ever used to show a level and to say "nothing is reaching us";
+   * the scoring never looks at it.
+   */
+  readonly volume?: number;
   /** Pitch class 0..11, or -1 when nothing was heard recently. */
   currentTone(maxAgeMs?: number): number;
   /**

@@ -65,6 +65,26 @@ The mouse works the same way: **one click preselects** a song and starts it
 playing, **a second click sings it**. One click on a song that is already
 preselected sings it straight away.
 
+**Just start typing** to search: every printable key goes to the search box, so
+a name can be typed from the grid without reaching for the mouse, and `/`
+focuses the box without typing anything. That costs the two single-letter
+shortcuts on this screen only — **Shift+S** opens Settings and **Shift+F** goes
+full screen here, because `s` and `f` now belong to "Shakira" and "Fallin'".
+While singing they are plain `S` and `F` as they always were.
+
+**Shift+Enter queues a song** — or the **+ Queue** button on the bar at the
+bottom, for the mouse. Queued songs carry their place in a badge on the cover
+and sit in a strip under the search box, each with an &times; to drop it. When
+a song finishes, the result card's first button is **Next: whoever is up**, so
+Enter moves the evening along instead of repeating the same song. The queue
+lives for as long as the tab does and is deliberately not saved: a queue from
+last Saturday turning up on a Tuesday is worse than no queue.
+
+Cards also say what they are: how long, whether there is a **video**, the range
+the chart asks for (`A2–D4`, so you can pick something you can reach),
+**duet (part 1)** where only half the words are this app's to sing, and the
+**best score** this browser has seen for the song.
+
 The preview waits for the arrows to stop before it loads anything, so holding a
 key down across a row does not start twenty downloads. Rest on a song for a
 moment and the other covers fade out, leaving it and its video on screen; move
@@ -101,6 +121,21 @@ Superstar, Ultrastar.
   `A3`, `G♯2` — and sits at that pitch on the staff, so you can see how far
   you are from the notes. It is there whether or not the song wants you to
   sing.
+- **A level bar** beside your score shows what the microphone is actually
+  hearing, with a tick where the noise gate sits: above the tick you are being
+  scored, below it you are silence as far as the scoring is concerned. If a
+  line is running and nothing has arrived for three seconds it says **"not
+  hearing you — press S"**, rather than letting you find out at the end.
+- **A long wait says so.** During the intro, or any gap of four seconds or
+  more, the screen counts down to the next line and offers &rarr; to skip
+  ahead. It only offers it when the key would actually take it — the same test
+  decides both, so the screen can never advertise a skip that then refuses.
+- **The seek keys say what they did**: "skipped to: *Y nos dieron las diez*",
+  "back to the top", "−1:00 &rarr; 2:14", or "nothing to skip — you are
+  mid-line" when &rarr; declines, which it does whenever a line is close.
+- **Pausing dims the screen** and shows the song, the keys and why nothing is
+  moving. The loop keeps drawing while paused, so without that the screen just
+  froze — which from across the room is a laptop that has died.
 - **While nothing is being sung** — the intro, an instrumental break, the
   run-up to a line — the staff shows the last 6 seconds of your voice as a free
   contour. Hum around and you can find the key before the line starts, or just
@@ -109,6 +144,9 @@ Superstar, Ultrastar.
 - Nothing is drawn when no pitch is detected at all. If the blue line is
   missing while you sing, the microphone is not reaching the app — check that
   practice mode is off, then lower the noise gate.
+- **A microphone that will not open says what to do about it**: "Chrome is
+  blocking the microphone. Click the camera icon in the address bar and allow
+  it", not `NotAllowedError`.
 - **When nobody is listening to you the score says so**: in practice mode, or
   when a microphone never opened, the score reads `–` and the rating reads
   "not scoring" rather than handing out a 0 and "Tone Deaf" for singing the app
@@ -144,6 +182,8 @@ header is for.
 
 | key | what it does |
 |---|---|
+| &uarr; / &darr; | turn the backing track down or up, in tenths. The laptop is usually across the room; this is saved for the next song |
+| ? or H | the key map — it pauses the song and shows every key, big enough to read from the sofa |
 | &rarr; | skip an instrumental stretch — the intro, or a gap between verses. It never jumps over singing, so it cannot cost points. Once the last word is sung it goes to the score instead, so nobody has to wait out a long fade |
 | &larr; | back to the start of the line just sung; press again to keep stepping back, and from the first line back to the top |
 | &lt; / &gt; | jump a minute back or forward (`,` and `.` do the same, without Shift) |
@@ -152,12 +192,18 @@ header is for.
 | F | full screen on or off (works on the song list too) |
 | Esc | stop singing and show the score so far; again to the song list. After the last word it is not "stopped early" — the song was finished |
 
-**Finish** on screen does exactly what Esc does. It used to say "Back" and
+**Tapping the picture** pauses and resumes, which is the only one of these a
+phone has. **Finish** on screen does exactly what Esc does. It used to say "Back" and
 throw the run away without a word, which meant the only touch target on the
 sing screen lost you a score the keyboard would have kept.
 
-On the result screen, **Enter** sings it again and **Esc** goes back to the
-list. Enter works from across the room because "Sing again" takes the focus
+The result card also says whether this beat the best score this browser has
+seen for the song — **"New best — 640 up on 6,780 by Ana"** — and nothing at
+all for a run that was stopped early or sung into a microphone that was not
+working.
+
+On the result screen, **Enter** sings it again — or sings the next queued song,
+if there is one — and **Esc** goes back to the list. Enter works from across the room because "Sing again" takes the focus
 when the card appears.
 
 (On the song list the arrows have their own job — see **Picking a song**.)

@@ -698,6 +698,21 @@ function bindSettings(): void {
 
 /* --------------------------------- boot --------------------------------- */
 
+/**
+ * Whether this keystroke belongs to something the user is typing into.
+ *
+ * The single-letter shortcuts are what make the sing screen usable without a
+ * keyboard map, but they are bound on the document, so they also fired while
+ * someone was searching the song list: typing "Juanes" opened Settings on the
+ * S and swallowed the letter, and "Fallin'" went full screen on the F.
+ */
+function isTyping(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return target.tagName === 'INPUT'
+    || target.tagName === 'TEXTAREA'
+    || target.tagName === 'SELECT';
+}
 
 async function main(): Promise<void> {
   bindSettings();
@@ -713,6 +728,8 @@ async function main(): Promise<void> {
     // sliders, Esc closes the dialog. Acting on those here too would nudge the
     // song about behind the dialog.
     if (element<HTMLDialogElement>('settings').open) return;
+    // The search box owns every letter it is given.
+    if (isTyping(event.target)) return;
 
     const singing = element('sing').classList.contains('active');
     const onResult = element('result').classList.contains('active');

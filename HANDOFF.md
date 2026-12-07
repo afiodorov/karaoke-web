@@ -47,6 +47,15 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   `deviceId: {exact: 'default'}` overrides its remembered per-site choice;
   `ideal` loses. Browsers without that pseudo-device reject `exact`, hence the
   fallback in `Mic.systemDefault`.
+- **One staff per singer, and the score lives on it.** `staffRects` lays them
+  out; a solo singer keeps the historical rect and the big corner score, and
+  tests pin both. This supersedes the earlier "every score stays exactly where
+  it was, with the name beside it" layout: that existed because two voices
+  shared one staff, where a number in the corner could not say whose it was. It
+  also retires the trail's lane-splitting — each trail has its own staff now,
+  so it gets the full height of the note bar — and puts each singer's live note
+  tab on their own staff's right edge, which is what the two of them used to
+  overlap on.
 - **`chart.duration` is the end of the last note, not the length of the
   track.** The parser sets it from the last line (`parser.ts`), and
   `scan_songs.py` writes the same number into the manifest. Ending the song
@@ -80,9 +89,19 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
 
 239 tests, run against the real library. `npm run check` is types + tests.
 
-## Next: two players
+## Next: duet parts
 
-The format work is nearly free; the engine work is a refactor.
+The remaining half of two-player support. `parser.ts` reads the `P1`/`P2`
+markers, sets `players`, and then drops every P2 note (`if (player !== 1)
+continue`), so the one duet chart in the library is sung as its P1 part by both
+singers. The screen is ready for it — there is a staff per singer, each drawing
+the line it is handed — so the work is in the parser (a line list per player),
+in `Game` (a prepared chart per scorer, and a lyric line per staff) and in
+`scan_songs.py`, whose `players` field already says which charts want it.
+
+## Two players: how it was built
+
+The format work was nearly free; the engine work was a refactor.
 
 **Already there.** The parser reads `P1`/`P2` markers and sets `players`, but
 discards everything after `P1` (`parser.ts:61`). Exactly one chart in the
@@ -117,9 +136,9 @@ What is left:
    other singer. `echoCancellation` is tuned for a speaker, not for a second
    voice. Expect crosstalk; the noise gate is still one slider for both, and
    per-player is the first thing to try.
-2. **The live note tab** on the right edge of the staff is drawn at the same x
-   for every singer, so with two of them the tabs overlap. Put player 2's on
-   the left edge.
+2. ~~**The live note tab** is drawn at the same x for every singer, so with two
+   of them the tabs overlap.~~ Fixed by giving each singer their own staff: the
+   tab sits on the right edge of their own track.
 
 **Two microphones at once works.** Chrome hands out concurrent `getUserMedia`
 streams on different `deviceId`s, each with its own `AudioContext` — checked on
@@ -136,9 +155,10 @@ at 16 characters, and are saved per browser like every other setting.
   microphone — same `deviceId`, or the same `groupId`, which is how Chrome's
   `default` pseudo-device gives itself away. Two people on one microphone
   cannot be told apart: both scores would follow whichever voice is louder.
-- **Names show only when there are two singers**: on the staff beside each
-  score, so the numbers stay exactly where they always were, and on the result
-  columns. A solo singer who has set a name still sees it on the result card.
+- **Names show only when there are two singers**: above each singer's own
+  staff, with a dot in their colour and their score and rating on the right of
+  the same row, and on the result columns. A solo singer keeps the bare corner
+  score, and still sees a name they have set on the result card.
 - **The paused overlay names them too** — "Mum Trust GXT234 · Dad MacBook Air",
   each name in that singer's colour. "1:" and "2:" meant nothing to a person
   holding one of the microphones.

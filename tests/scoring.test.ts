@@ -653,6 +653,57 @@ describe('naming the note being sung', () => {
   });
 });
 
+describe('one staff per singer', () => {
+  const chart = parseChart(['#TITLE:Two', '#BPM:60', '#GAP:0', ': 0 10 0 a ', '- 25', 'E'].join('\n'));
+  const W = 1600;
+  const H = 900;
+
+  const gameWithSingers = (count: number): Game => new Game({
+    canvas: null,
+    chart,
+    audio: fakeAudio(),
+    video: null,
+    mics: Array.from({ length: count }, () => ({ currentTone: () => -1 })),
+    settings: { micDelay: 0, difficulty: 1 },
+    onFinish: () => {},
+  });
+
+  it('leaves a solo singer the staff they have always had', () => {
+    const [only, ...rest] = gameWithSingers(1).staffRects(W, H);
+    expect(rest).toHaveLength(0);
+    expect(only).toEqual({ x: W * 0.06, y: H * 0.30, w: W * 0.88, h: H * 0.34 });
+  });
+
+  it('gives two singers a track each, stacked and not overlapping', () => {
+    const [first, second] = gameWithSingers(2).staffRects(W, H);
+    expect(first).toBeDefined();
+    expect(second).toBeDefined();
+    const top = first as { x: number; y: number; w: number; h: number };
+    const bottom = second as typeof top;
+    // The same width, so the two melodies line up beat for beat down the page.
+    expect(bottom.x).toBe(top.x);
+    expect(bottom.w).toBe(top.w);
+    expect(top.h).toBeCloseTo(bottom.h, 9);
+    // In order, with room between them for the lower one's name row.
+    expect(bottom.y).toBeGreaterThan(top.y + top.h);
+    expect(bottom.y - (top.y + top.h)).toBeGreaterThan(H * 0.03);
+    // Clear of the header above and the lyrics below.
+    expect(top.y).toBeGreaterThan(H * 0.1);
+    expect(bottom.y + bottom.h).toBeLessThanOrEqual(H * 0.72);
+  });
+
+  it('splits the room evenly however many singers there are', () => {
+    const rects = gameWithSingers(3).staffRects(W, H);
+    expect(rects).toHaveLength(3);
+    for (let i = 1; i < rects.length; i++) {
+      const previous = rects[i - 1] as { y: number; h: number };
+      const next = rects[i] as { y: number; h: number };
+      expect(next.y).toBeGreaterThan(previous.y + previous.h);
+      expect(next.h).toBeCloseTo(previous.h, 9);
+    }
+  });
+});
+
 describe('where a song ends', () => {
   // Two notes at 30 BPM, so a beat is 0.5 s and the last word ends at 10 s.
   // A real recording of this would run well past that: the outro is the thing

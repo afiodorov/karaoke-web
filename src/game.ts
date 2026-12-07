@@ -502,7 +502,15 @@ export class Game {
     const line = this.chart.lines[lineIndex];
     if (!line) return;
 
-    this.drawStaff(ctx, { x: w * 0.06, y: h * 0.30, w: w * 0.88, h: h * 0.34 }, line, now);
+    // One track per singer. Each one draws its own notes, its own trace and
+    // its own trail, so nobody has to work out whose line is whose.
+    const staves = this.staffRects(w, h);
+    staves.forEach((rect, player) => {
+      const scorer = this.scorers[player];
+      if (!scorer) return;
+      this.drawStaff(ctx, rect, line, now, player, scorer);
+      if (staves.length > 1) this.drawStaffLabel(ctx, rect, h, player, scorer);
+    });
     // The staff keeps the last line and the trail just sung on it; the lyrics
     // give way, because the words are done and a frozen line reads as a hang.
     if (this.inOutro(now)) this.drawOutro(ctx, w, h, now);
@@ -511,6 +519,88 @@ export class Game {
   }
 
   /** Map a line's beats across the staff width and its tones over its height. */
+  /**
+   * Where each singer's staff goes: one per voice, stacked, or the single
+   * staff a solo screen has always had, in exactly the place it has always
+   * been.
+   *
+   * Two voices used to share one staff. The notes were drawn once and both
+   * singers' traces crossed them, which made whose line was whose a matter of
+   * remembering which colour you were, and forced the hit-and-miss trails into
+   * lanes inside a note bar that is eight pixels tall at its smallest. Two
+   * tracks cost each singer half the height and give them a staff, a name and
+   * a score that are unambiguously theirs.
+   */
+  // Public for the layout tests: the solo screen's geometry is load-bearing,
+  // and two staves that overlap each other, the lyrics or the header would be
+  // a silent regression nobody notices until two people are singing.
+  staffRects(w: number, h: number): Rect[] {
+    const x = w * 0.06;
+    const width = w * 0.88;
+    const count = this.scorers.length;
+    if (count < 2) return [{ x, y: h * 0.30, w: width, h: h * 0.34 }];
+    // The band the lyrics and the score readouts leave free, less a gutter per
+    // staff for the name row that sits above it.
+    const top = h * 0.17;
+    const bottom = h * 0.70;
+    const gutter = h * 0.075;
+    const each = (bottom - top - gutter * (count - 1)) / count;
+    return Array.from({ length: count }, (_, player) => ({
+      x, y: top + player * (each + gutter), w: width, h: each,
+    }));
+  }
+
+  /**
+   * Whose staff this is, and how they are doing: a dot and the name in their
+   * own colour on the left, their score and rating on the right, on the row
+   * above their own notes. With two singers this is the only place a score
+   * appears — beside the name, over the staff it belongs to.
+   */
+  private drawStaffLabel(
+    ctx: CanvasRenderingContext2D,
+    staff: Rect,
+    h: number,
+    player: number,
+    scorer: Scorer,
+  ): void {
+    const colours = coloursFor(player);
+    const y = staff.y - h * 0.036;
+    const dot = h * 0.0105;
+    ctx.textBaseline = 'middle';
+
+    ctx.fillStyle = colours.label;
+    ctx.beginPath();
+    ctx.arc(staff.x + dot, y, dot, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.textAlign = 'left';
+    ctx.font = `650 ${Math.round(h * 0.03)}px system-ui, -apple-system, sans-serif`;
+    ctx.fillText(this.nameOf(player), staff.x + dot * 3.6, y);
+
+    ctx.textAlign = 'right';
+    const right = staff.x + staff.w;
+    // Nothing to judge yet: a label before the first notes is just noise.
+    const rating = scorer.ratingSoFar;
+    let used = 0;
+    if (rating !== null) {
+      ctx.font = `500 ${Math.round(h * 0.022)}px system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = 'rgba(255,255,255,0.5)';
+      ctx.fillText(rating, right, y);
+      used = ctx.measureText(rating).width + h * 0.018;
+    }
+    // The same flash the solo score gives on a hit, so a singer can see their
+    // own number answer them without reading it.
+    const fresh = performance.now() - scorer.lastHitAt < 160;
+    ctx.font = `700 ${Math.round(h * 0.034)}px system-ui, -apple-system, sans-serif`;
+    ctx.fillStyle = fresh ? colours.hit : '#ffffff';
+    ctx.fillText(String(scorer.total), right - used, y);
+    ctx.textAlign = 'left';
+  }
+
+  /** What to call a singer on the staff: their name, or which singer they are. */
+  private nameOf(player: number): string {
+    return (this.names[player] ?? '').trim() || `Singer ${player + 1}`;
+  }
+
   private staffMapper(staff: Rect, line: ChartLine): StaffMap {
     const beats = Math.max(line.endBeat - line.startBeat, 1);
     const tones = line.notes.map((note) => note.tone);
@@ -530,7 +620,14 @@ export class Game {
     };
   }
 
-  private drawStaff(ctx: CanvasRenderingContext2D, staff: Rect, line: ChartLine, now: number): void {
+  private drawStaff(
+    ctx: CanvasRenderingContext2D,
+    staff: Rect,
+    line: ChartLine,
+    now: number,
+    player: number,
+    scorer: Scorer,
+  ): void {
     const map = this.staffMapper(staff, line);
     const barHeight = Math.max(8, Math.min(22, map.rowHeight * 0.9));
 
@@ -549,16 +646,12 @@ export class Game {
       ctx.fill();
     }
 
-    // Each singer's own pitch and their own hits, in their own colour. One
-    // staff, however many voices.
-    this.scorers.forEach((scorer, player) => {
-      const colours = coloursFor(player);
-      this.drawPitchTrace(ctx, map, line, barHeight, scorer.tracePoints, colours);
-      this.drawTrail(ctx, map, line, barHeight, scorer.trailPoints, colours, player);
-    });
-    this.scorers.forEach((scorer, player) => {
-      this.drawVoice(ctx, map, staff, line, now, scorer, coloursFor(player));
-    });
+    // This singer's pitch and this singer's hits, in their own colour, on
+    // their own notes. The live marker goes on last, over everything.
+    const colours = coloursFor(player);
+    this.drawPitchTrace(ctx, map, line, barHeight, scorer.tracePoints, colours);
+    this.drawTrail(ctx, map, line, barHeight, scorer.trailPoints, colours);
+    this.drawVoice(ctx, map, staff, line, now, scorer, colours);
 
     // The same clock the scoring uses, so the cursor lines up with the trail.
     const beatNow = DETECTION_BEAT_OFFSET + this.chart.beatOf(now - this.settings.micDelay / 1000);
@@ -575,8 +668,10 @@ export class Game {
 
   /**
    * The beats this singer was judged on: green where they hit, red where they
-   * missed. With more than one singer the blocks are split across the height of
-   * a row, so two people singing the same note do not hide each other.
+   * missed, down the middle of the note they were aimed at. These used to be
+   * split into one lane per singer so that two people on one staff did not
+   * hide each other; each singer has their own staff now, so the blocks get
+   * the full height of the bar back and are legible again.
    */
   private drawTrail(
     ctx: CanvasRenderingContext2D,
@@ -585,11 +680,9 @@ export class Game {
     barHeight: number,
     trail: readonly TrailPoint[],
     colours: PlayerColours,
-    player: number,
   ): void {
-    const lanes = this.scorers.length;
-    const lane = barHeight * 0.64 / lanes;
-    const top = barHeight * 0.18 + lane * (player % lanes);
+    const lane = barHeight * 0.64;
+    const top = barHeight * 0.18;
     for (const point of trail) {
       if (point.tone === null) continue;
       if (point.beat < line.startBeat || point.beat > line.endBeat) continue;
@@ -820,38 +913,27 @@ export class Game {
   }
 
   private drawHud(ctx: CanvasRenderingContext2D, w: number, h: number, now: number): void {
-    ctx.textAlign = 'right';
-    const right = w - h * 0.04;
-
-    // One readout per singer, stacked. With one singer this is exactly where
-    // the single score has always been.
-    const named = this.scorers.length > 1;
-    this.scorers.forEach((scorer, player) => {
-      const top = h * (0.1 + player * 0.115);
-      const fresh = performance.now() - scorer.lastHitAt < 160;
-      const score = String(scorer.total);
+    // A solo singer keeps the big corner score exactly where it has always
+    // been. With two, the score sits on each singer's own staff instead, in
+    // `drawStaffLabel`: a number in the corner of the screen cannot say whose
+    // it is, and a stack of two in one corner says it worst of all.
+    const solo = this.scorers[0];
+    if (this.scorers.length === 1 && solo) {
+      const right = w - h * 0.04;
+      const top = h * 0.1;
+      ctx.textAlign = 'right';
+      const fresh = performance.now() - solo.lastHitAt < 160;
       ctx.font = `800 ${Math.round(h * 0.075)}px system-ui, -apple-system, sans-serif`;
-      ctx.fillStyle = fresh ? coloursFor(player).hit : '#ffffff';
-      ctx.fillText(score, right, top);
-
-      // Who the number belongs to, beside it rather than above: it keeps every
-      // score exactly where it has always been, and with one singer there is
-      // no name at all.
-      const name = named ? (this.names[player] ?? '').trim() : '';
-      if (name) {
-        const scoreWidth = ctx.measureText(score).width;
-        ctx.font = `600 ${Math.round(h * 0.032)}px system-ui, -apple-system, sans-serif`;
-        ctx.fillStyle = coloursFor(player).label;
-        ctx.fillText(name, right - scoreWidth - h * 0.018, top);
-      }
+      ctx.fillStyle = fresh ? coloursFor(0).hit : '#ffffff';
+      ctx.fillText(String(solo.total), right, top);
 
       ctx.font = `500 ${Math.round(h * 0.026)}px system-ui, -apple-system, sans-serif`;
       ctx.fillStyle = 'rgba(255,255,255,0.6)';
       // Nothing to judge yet: a label before the first notes is just noise.
-      const rating = scorer.ratingSoFar;
+      const rating = solo.ratingSoFar;
       if (rating !== null) ctx.fillText(rating, right, top + h * 0.065);
-    });
-    ctx.textAlign = 'left';
+      ctx.textAlign = 'left';
+    }
 
     // Against the whole song, outro included: a bar that filled at the last
     // word then sat still for thirty seconds said the song was over when it

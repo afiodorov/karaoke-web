@@ -113,6 +113,17 @@ Superstar, Ultrastar.
 A line keeps the staff until it has actually finished, plus the microphone
 delay, so your own line never disappears mid-phrase.
 
+**With two singers there are two staves**, one above the other, and each singer
+hits their own copy of the notes rather than sharing one set. Above each staff
+is that singer's name, with a dot in the colour their pitch line is drawn in,
+and their score and rating on the right of the same row — so whose track is
+whose is settled before anyone sings a note. A solo singer's screen is
+unchanged: one staff, in the same place, with the big score in the corner.
+
+The two staves show the same melody, because the charts in this library are
+written for one voice. Real duet parts — `P1` and `P2` singing different notes
+— are a chart feature the parser currently drops; see **Not done yet**.
+
 The song runs to the end of the **track**, not to the end of the last word, so
 the outro plays: the last chord, the fade, the big finish. While it plays the
 screen says so and counts it down — a frozen-looking laptop after the final

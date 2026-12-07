@@ -35,14 +35,30 @@
 
 <section id="result" class="screen">
   <div class="result-card">
+    <p id="result-winner" class="winner" hidden></p>
     <p id="result-song" class="muted"></p>
-    <p id="result-rating" class="rating"></p>
-    <p id="result-total" class="total"></p>
-    <table class="breakdown">
-      <tr><td>Notes</td><td id="result-notes"></td></tr>
-      <tr><td>Golden notes</td><td id="result-golden"></td></tr>
-      <tr><td>Line bonus</td><td id="result-line"></td></tr>
-    </table>
+    <div class="result-players">
+      <div class="result-player">
+        <p id="result-who" class="who" hidden>Singer 1</p>
+        <p id="result-rating" class="rating"></p>
+        <p id="result-total" class="total"></p>
+        <table class="breakdown">
+          <tr><td>Notes</td><td id="result-notes"></td></tr>
+          <tr><td>Golden notes</td><td id="result-golden"></td></tr>
+          <tr><td>Line bonus</td><td id="result-line"></td></tr>
+        </table>
+      </div>
+      <div id="result-player-2" class="result-player" hidden>
+        <p id="result-who-2" class="who">Singer 2</p>
+        <p id="result-rating-2" class="rating"></p>
+        <p id="result-total-2" class="total"></p>
+        <table class="breakdown">
+          <tr><td>Notes</td><td id="result-notes-2"></td></tr>
+          <tr><td>Golden notes</td><td id="result-golden-2"></td></tr>
+          <tr><td>Line bonus</td><td id="result-line-2"></td></tr>
+        </table>
+      </div>
+    </div>
     <div class="row">
       <button id="again" class="primary">Sing again</button>
       <button id="to-list" class="ghost">Pick another song</button>
@@ -55,6 +71,17 @@
     <h2>Settings</h2>
     <label>Microphone
       <select id="mic-device"></select>
+    </label>
+    <label class="check">
+      <input id="second-singer" type="checkbox">
+      Second singer
+      <small>A second microphone, scored on its own. Two people on one
+      microphone cannot be told apart, so pick a different device below.
+      Takes effect on the next song.</small>
+    </label>
+    <label id="second-mic-row">Second singer's microphone
+      <select id="mic-device-2"></select>
+      <small id="mic-clash" class="warn" hidden></small>
     </label>
     <label>Difficulty
       <select id="difficulty">

@@ -84,25 +84,36 @@ and they fail. `harnessFor(chart, [singer, singer])` is how to add more.
 
 What is left:
 
-1. **A `Mic` per player**, each pinned to its own `deviceId`. `Mic` is already
-   per-instance and `Game` already takes a list, so this is settings and UI
-   only: the picker is single-select and `settings.deviceId` is a single
-   string. Two cheap USB mics on one laptop usually enumerate fine; check
-   `groupId` to stop both players being assigned the same physical device.
-   `main.ts` still passes `mics: [mic]`, so nothing on screen has changed yet.
-2. **Echo cancellation gets harder.** With two mics in one room each hears the
+1. **Echo cancellation gets harder.** With two mics in one room each hears the
    other singer. `echoCancellation` is tuned for a speaker, not for a second
-   voice. Expect crosstalk and consider the noise gate per player.
-3. **Drawing.** The shared staff already draws every scorer: a colour per
-   player (player 1 keeps the old palette, so one singer looks exactly as
-   before), the hit/miss trail split into a lane per singer, and one score
-   readout per singer stacked down the right. Still to decide: the live
-   note tab on the right edge is drawn at the same x for everyone, so two of
-   them overlap; and the result screen is still one column, with no winner.
-4. **Rating per player** is done — `pace` and `ratingSoFar` are per scorer.
+   voice. Expect crosstalk; the noise gate is still one slider for both, and
+   per-player is the first thing to try.
+2. **Drawing.** The staff draws every scorer — a colour per player (player 1
+   keeps the old palette), the hit/miss trail split into a lane each, and one
+   score readout per singer down the right. Two things are still single-player:
+   the live note tab on the right edge is drawn at the same x for everyone, so
+   two of them overlap (put player 2's on the left edge), and singers have no
+   names, so the result columns say "Singer 1" and "Singer 2".
 
-So the first milestone is now one step away: give the settings a second device
-and pass two mics.
+**Unverified, and the one real risk:** nothing has yet opened *two* microphones
+at once. The settings, the clash warning and the two-column result were checked
+in Chrome, but in practice mode, which opens none. Before trusting any of it,
+plug in two microphones and sing — if Chrome will not hand out two concurrent
+`getUserMedia` streams on different `deviceId`s, each with its own
+`AudioContext`, the shape of `openMic` in `main.ts` has to change.
+
+### Turning on the second singer
+
+Settings holds all of it: a **Second singer** checkbox and a second microphone
+picker, which appears only when it is ticked. The pickers warn when both
+singers end up on one physical microphone — same `deviceId`, or the same
+`groupId`, which is how Chrome's `default` pseudo-device gives itself away.
+Two people on one microphone cannot be told apart, so both scores would follow
+whichever voice is louder.
+
+Ticking the box takes effect on the **next song**, and the dialog says so: the
+scorers are built with the `Game`. Changing either *device* does take effect
+immediately, mid-song, as it always has — `applyMicDevice(player)`.
 
 ## Then: deploying
 

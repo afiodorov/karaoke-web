@@ -97,6 +97,11 @@ export type Difficulty = 0 | 1 | 2;
 
 export interface Settings {
   deviceId: string;
+  /** Score a second person on a second microphone. */
+  secondSinger: boolean;
+  /** The second singer's microphone. '' is the system default, which is
+   *  almost always wrong for them — it is usually the first singer's. */
+  secondDeviceId: string;
   /** 0 easy (±2 semitones), 1 medium (±1), 2 hard (exact). */
   difficulty: Difficulty;
   /** Milliseconds the microphone lags the speakers. */

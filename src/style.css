@@ -108,6 +108,25 @@ button:hover { filter: brightness(1.15); }
 .breakdown td:last-child { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
 .row { display: flex; gap: 12px; justify-content: center; }
 
+/* One column per singer. With one singer the grid has one column and the card
+   looks exactly as it did; with two they sit side by side, and on a narrow
+   window they fall under each other rather than squeezing the totals. */
+.result-players { display: flex; gap: 44px; justify-content: center; flex-wrap: wrap; }
+.result-player { min-width: 240px; }
+/* Each singer's own colour, set from the canvas palette so the two always
+   agree about who is who. */
+.who {
+  margin: 0 0 6px; font-size: 13px; font-weight: 600;
+  letter-spacing: 0.08em; text-transform: uppercase;
+}
+.who::before {
+  content: ''; display: inline-block; width: 9px; height: 9px;
+  border-radius: 50%; margin-right: 8px; background: currentColor;
+}
+.who[hidden] { display: none; }
+.winner { margin: 0 0 6px; font-size: 22px; font-weight: 700; }
+.winner[hidden] { display: none; }
+
 /* ---------- settings ---------- */
 dialog {
   border: 1px solid var(--line); border-radius: 16px; padding: 26px 28px;
@@ -124,6 +143,10 @@ dialog select, dialog input[type="range"] {
   border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font: inherit;
 }
 dialog input[type="range"] { padding: 0; }
+dialog label small.warn { display: block; margin-top: 6px; font-size: 12px; color: #fbbf24; }
+dialog label small.warn[hidden] { display: none; }
+/* The second microphone is only a question once there is a second singer. */
+#second-mic-row[hidden] { display: none; }
 dialog menu { padding: 0; margin: 22px 0 0; display: flex; justify-content: flex-end; }
 output { color: var(--text); font-variant-numeric: tabular-nums; }
 

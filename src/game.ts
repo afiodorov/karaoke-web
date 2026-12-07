@@ -70,6 +70,12 @@ function coloursFor(player: number): PlayerColours {
   return PALETTE[player % PALETTE.length] as PlayerColours;
 }
 
+/** The colour a singer is drawn in, so the HTML outside the canvas — the
+ *  result columns, the microphone rows — can mark them the same way. */
+export function playerColour(player: number): string {
+  return coloursFor(player).label;
+}
+
 interface Syllable {
   text: string;
   beat: number;

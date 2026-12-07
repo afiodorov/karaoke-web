@@ -1,7 +1,7 @@
 import './style.css';
 import { parseChart } from './parser';
 import { Mic } from './mic';
-import { Game } from './game';
+import { Game, playerColour } from './game';
 import { MANIFEST_VERSION } from './types';
 import type { Difficulty, Manifest, Settings, SongEntry, SongResult } from './types';
 
@@ -9,7 +9,8 @@ const SETTINGS_KEY = 'sing.settings.v1';
 const GAPS_KEY = 'sing.gaps.v1';
 
 const DEFAULTS: Settings = {
-  deviceId: '', difficulty: 1, micDelay: 60, threshold: 0.05,
+  deviceId: '', secondSinger: false, secondDeviceId: '',
+  difficulty: 1, micDelay: 60, threshold: 0.05,
   echoCancellation: true, showVideo: true, practice: false, tuning: false,
 };
 
@@ -36,7 +37,18 @@ const songUrl = (song: SongEntry, file: string): string =>
   `songs/${encodeURIComponent(song.id)}/${encodeURIComponent(file)}`;
 
 let songs: SongEntry[] = [];
-let mic: Mic | null = null;
+/**
+ * One entry per singer, in player order: the microphone they are being heard
+ * on, or the reason they have none. A singer with no microphone still gets a
+ * scorer — they simply score nothing — so one broken microphone does not stop
+ * the other person singing.
+ */
+interface MicAttempt {
+  mic: Mic | null;
+  /** The error name, when there is no microphone. */
+  problem: string | null;
+}
+let micAttempts: MicAttempt[] = [];
 let game: Game | null = null;
 let currentSong: SongEntry | null = null;
 /** The current song's raw chart, kept so it can be re-cut at a new gap. */
@@ -57,6 +69,34 @@ function showScreen(name: string): void {
   for (const section of document.querySelectorAll<HTMLElement>('.screen')) {
     section.classList.toggle('active', section.id === name);
   }
+}
+
+/** How many people this browser is set up to score. */
+function singerCount(): number {
+  return settings.secondSinger ? 2 : 1;
+}
+
+function deviceIdFor(player: number): string {
+  return player === 0 ? settings.deviceId : settings.secondDeviceId;
+}
+
+/** Open one singer's microphone, or come back with why not. */
+async function openMic(player: number): Promise<MicAttempt> {
+  try {
+    const mic = await new Mic().start({
+      deviceId: deviceIdFor(player),
+      echoCancellation: settings.echoCancellation,
+      threshold: settings.threshold,
+    });
+    return { mic, problem: null };
+  } catch (error) {
+    return { mic: null, problem: error instanceof Error ? error.name : 'unknown error' };
+  }
+}
+
+function stopMics(): void {
+  for (const attempt of micAttempts) attempt.mic?.stop();
+  micAttempts = [];
 }
 
 /* ------------------------------- browser ------------------------------- */
@@ -257,30 +297,26 @@ async function startSong(song: SongEntry): Promise<void> {
 
   element('now-playing').textContent = `${song.artist} — ${song.title}`;
   showTuning(gapOffset);
-  const micState = element('mic-state');
 
   if (settings.practice) {
-    showMicState(null, 'Practice mode — not scoring');
+    // Still one scorer per singer, so the staff and the lyrics behave the same
+    // as they will when the microphones are back.
+    micAttempts = Array.from({ length: singerCount() }, () => ({ mic: null, problem: null }));
+    showMicState('Practice mode — not scoring');
   } else {
-    try {
-      const started = await new Mic().start({
-        deviceId: settings.deviceId,
-        echoCancellation: settings.echoCancellation,
-        threshold: settings.threshold,
-      });
+    // One at a time: two getUserMedia calls in flight at once makes Chrome's
+    // permission prompts race, and a failure has to be attributed to the
+    // singer it belongs to.
+    const opened: MicAttempt[] = [];
+    for (let player = 0; player < singerCount(); player += 1) {
+      opened.push(await openMic(player));
       if (superseded()) {
-        started.stop();
+        for (const attempt of opened) attempt.mic?.stop();
         return;
       }
-      mic = started;
-      showMicState(started);
-    } catch (error) {
-      if (superseded()) return;
-      mic = null;
-      const name = error instanceof Error ? error.name : 'unknown error';
-      micState.textContent = `No microphone (${name}) — not scoring`;
-      micState.className = 'mic-state off';
     }
+    micAttempts = opened;
+    showMicState();
   }
 
   showScreen('sing');
@@ -299,11 +335,9 @@ async function startSong(song: SongEntry): Promise<void> {
     chart,
     audio,
     video: useVideo ? video : null,
-    // One microphone, one singer, for now: the engine takes a list so a second
-    // one is a settings change rather than an engine change.
-    mics: [mic],
+    mics: micAttempts.map((attempt) => attempt.mic),
     settings,
-    onFinish: (results) => { if (results[0]) showResult(results[0]); },
+    onFinish: showResult,
   });
   game.start();
 }
@@ -314,9 +348,9 @@ async function startSong(song: SongEntry): Promise<void> {
  */
 function endSongEarly(): void {
   if (!game) return;
-  const result = game.result();
+  const results = game.results();
   game.stop();
-  showResult(result, true);
+  showResult(results, true);
 }
 
 /** Give up on a song that cannot be played, and say why. */
@@ -330,8 +364,7 @@ function abandonSong(song: SongEntry, error: unknown): void {
 function stopSong(): void {
   game?.stop();
   game = null;
-  mic?.stop();
-  mic = null;
+  stopMics();
 
   // Clearing src does not abort the resource already selected: load() does.
   // Otherwise the previous video keeps downloading in the background.
@@ -345,20 +378,67 @@ function stopSong(): void {
   video.load();
 }
 
-function showResult(result: SongResult, stoppedEarly = false): void {
+/** What a singer is called on screen until they can be given a name. */
+function singerName(player: number): string {
+  return `Singer ${player + 1}`;
+}
+
+const number = (value: number): string => value.toLocaleString('en-US');
+
+function showResult(results: SongResult[], stoppedEarly = false): void {
   game = null;
-  mic?.stop();
-  mic = null;
+  stopMics();
+  const first = results[0];
+  if (!first) return;
+
   if (currentSong) {
     const name = `${currentSong.artist} — ${currentSong.title}`;
     element('result-song').textContent = stoppedEarly ? `${name} · stopped early` : name;
   }
-  element('result-rating').textContent = result.rating;
-  element('result-total').textContent = result.total.toLocaleString('en-US');
-  element('result-notes').textContent = result.notes.toLocaleString('en-US');
-  element('result-golden').textContent = result.golden.toLocaleString('en-US');
-  element('result-line').textContent = result.lineBonus.toLocaleString('en-US');
+
+  const second = results[1];
+  // With one singer the card is exactly what it always was: no name above the
+  // rating, no second column, no winner.
+  element('result-who').hidden = second === undefined;
+  element('result-player-2').hidden = second === undefined;
+  fillResultColumn(0, first);
+  if (second) fillResultColumn(1, second);
+  showWinner(results);
   showScreen('result');
+}
+
+function fillResultColumn(player: number, result: SongResult): void {
+  const suffix = player === 0 ? '' : '-2';
+  const who = element(`result-who${suffix}`);
+  who.textContent = singerName(player);
+  // The same colour the canvas drew them in, so the columns and the staff
+  // agree about who is who.
+  who.style.color = playerColour(player);
+  element(`result-rating${suffix}`).textContent = result.rating;
+  element(`result-total${suffix}`).textContent = number(result.total);
+  element(`result-notes${suffix}`).textContent = number(result.notes);
+  element(`result-golden${suffix}`).textContent = number(result.golden);
+  element(`result-line${suffix}`).textContent = number(result.lineBonus);
+}
+
+function showWinner(results: SongResult[]): void {
+  const banner = element('result-winner');
+  banner.hidden = results.length < 2;
+  if (results.length < 2) return;
+
+  const ranked = results
+    .map((result, player) => ({ player, total: result.total }))
+    .sort((a, b) => b.total - a.total);
+  const best = ranked[0] as { player: number; total: number };
+  const next = ranked[1] as { player: number; total: number };
+
+  if (best.total === next.total) {
+    banner.textContent = `A tie, at ${number(best.total)}`;
+    banner.style.color = 'var(--text)';
+  } else {
+    banner.textContent = `${singerName(best.player)} wins by ${number(best.total - next.total)}`;
+    banner.style.color = playerColour(best.player);
+  }
 }
 
 /* ------------------------------- settings ------------------------------- */
@@ -380,43 +460,60 @@ function updateMicVisibility(): void {
   micState.hidden = working && !audio.paused;
 }
 
-/** Name the microphone in use. "Live" alone hid a Chrome quirk where it kept
- *  using the built-in one however the system default was set. */
-function showMicState(active: Mic | null, problem?: string): void {
+/**
+ * Name the microphone each singer is on. "Live" alone hid a Chrome quirk where
+ * it kept using the built-in one however the system default was set — and with
+ * two singers it also hid which of them was not being heard.
+ */
+function micStateText(): { text: string; ok: boolean } {
+  const ok = micAttempts.every((attempt) => attempt.problem === null);
+  if (micAttempts.length <= 1) {
+    const only = micAttempts[0];
+    if (!only || only.problem !== null) {
+      return { text: `No microphone (${only?.problem ?? 'unknown error'}) — not scoring`, ok: false };
+    }
+    const name = only.mic ? deviceName(only.mic.label) : '';
+    return { text: name ? `Mic: ${name}` : 'Microphone live', ok: true };
+  }
+  const parts = micAttempts.map((attempt, player) => {
+    if (attempt.problem !== null) return `${player + 1}: none (${attempt.problem})`;
+    return `${player + 1}: ${(attempt.mic ? deviceName(attempt.mic.label) : '') || 'live'}`;
+  });
+  return { text: `Mics ${parts.join(' · ')}`, ok };
+}
+
+function showMicState(problem?: string): void {
   const micState = element('mic-state');
-  if (problem) {
+  if (problem !== undefined) {
     micState.textContent = problem;
     micState.className = 'mic-state off';
   } else {
-    const name = active ? deviceName(active.label) : '';
-    micState.textContent = name ? `Mic: ${name}` : 'Microphone live';
-    micState.className = 'mic-state live';
+    const { text, ok } = micStateText();
+    micState.textContent = text;
+    micState.className = ok ? 'mic-state live' : 'mic-state off';
   }
   updateMicVisibility();
 }
 
 /**
- * Switch microphone while a song is playing, so the picker in Settings is
- * usable in the moment rather than only before the next song.
+ * Switch one singer's microphone while a song is playing, so the pickers in
+ * Settings are usable in the moment rather than only before the next song.
+ *
+ * Whether there *is* a second singer cannot change mid-song: the scorers are
+ * built with the game. That checkbox takes effect on the next song, and the
+ * dialog says so.
  */
-async function applyMicDevice(): Promise<void> {
+async function applyMicDevice(player: number): Promise<void> {
   if (!game || settings.practice) return;
-  mic?.stop();
-  mic = null;
-  game.setMic(null);
-  try {
-    const started = await new Mic().start({
-      deviceId: settings.deviceId,
-      echoCancellation: settings.echoCancellation,
-      threshold: settings.threshold,
-    });
-    mic = started;
-    game.setMic(started);
-    showMicState(started);
-  } catch (error) {
-    const name = error instanceof Error ? error.name : 'unknown error';
-    showMicState(null, `No microphone (${name})`);
-  }
+  const current = micAttempts[player];
+  if (!current) return;                   // not a singer in this song
+  current.mic?.stop();
+  micAttempts[player] = { mic: null, problem: null };
+  game.setMic(null, player);
+  const opened = await openMic(player);
+  micAttempts[player] = opened;
+  game.setMic(opened.mic, player);
+  showMicState();
 }
 
 /** True when Settings paused the song, so closing it can start things again. */
@@ -432,13 +529,74 @@ function openSettings(): void {
   void fillDevices().then(() => element<HTMLDialogElement>('settings').showModal());
 }
 
-async function fillDevices(): Promise<void> {
-  const select = element<HTMLSelectElement>('mic-device');
+/** The audio inputs as last enumerated, kept so the two pickers can be
+ *  checked against each other without asking the browser again. */
+let knownDevices: MediaDeviceInfo[] = [];
+
+function setDeviceId(player: number, id: string): void {
+  if (player === 0) settings.deviceId = id;
+  else settings.secondDeviceId = id;
+}
+
+function fillPicker(select: HTMLSelectElement, player: number): void {
   select.textContent = '';
   const system = document.createElement('option');
   system.value = '';
   system.textContent = 'System default';
   select.append(system);
+  for (const device of knownDevices) {
+    // Chrome also lists "default" and "communications" pseudo-devices, which
+    // are aliases for whatever the system is set to. The entry above already
+    // means that, and showing both puts the same microphone in the list
+    // twice under the same name.
+    if (device.deviceId === 'default' || device.deviceId === 'communications') continue;
+    const option = document.createElement('option');
+    option.value = device.deviceId;
+    option.textContent = deviceName(device.label) || `Microphone ${select.length}`;
+    select.append(option);
+  }
+
+  // Chrome rotates device ids, and USB microphones get unplugged. A saved id
+  // that is no longer offered would make getUserMedia reject with
+  // OverconstrainedError on every song, so fall back to the system default.
+  if (![...select.options].some((option) => option.value === deviceIdFor(player))) {
+    setDeviceId(player, '');
+    saveSettings();
+  }
+  select.value = deviceIdFor(player);
+}
+
+/**
+ * Two singers on one microphone cannot be told apart: both scores would follow
+ * whichever voice is louder. The pickers still allow it — the browser's device
+ * list is not always trustworthy, and a shared microphone is a reasonable way
+ * to see the second staff — but it is worth saying out loud.
+ */
+function showMicClash(): void {
+  const warning = element('mic-clash');
+  warning.hidden = true;
+  if (!settings.secondSinger) return;
+
+  if (settings.deviceId === settings.secondDeviceId) {
+    warning.textContent = settings.deviceId === ''
+      ? 'Both singers are on the system default, which is one microphone.'
+      : 'Both singers are on the same microphone.';
+    warning.hidden = false;
+    return;
+  }
+  // '' means the system default, which Chrome also exposes as the pseudo-device
+  // "default" — and that shares its groupId with the real device behind it, so
+  // picking that device explicitly for the other singer is the same clash.
+  const groupOf = (id: string): string | undefined =>
+    knownDevices.find((device) => device.deviceId === (id || 'default'))?.groupId;
+  const first = groupOf(settings.deviceId);
+  if (first !== undefined && first === groupOf(settings.secondDeviceId)) {
+    warning.textContent = 'Those two entries are the same physical microphone.';
+    warning.hidden = false;
+  }
+}
+
+async function fillDevices(): Promise<void> {
   try {
     let devices = await Mic.devices();
     // Before permission is granted the browser hides the labels, which leaves
@@ -451,30 +609,17 @@ async function fillDevices(): Promise<void> {
         devices = await Mic.devices();
       } catch { /* refused: fall back to the numbered list */ }
     }
-    for (const device of devices) {
-      // Chrome also lists "default" and "communications" pseudo-devices, which
-      // are aliases for whatever the system is set to. The entry above already
-      // means that, and showing both puts the same microphone in the list
-      // twice under the same name.
-      if (device.deviceId === 'default' || device.deviceId === 'communications') continue;
-      const option = document.createElement('option');
-      option.value = device.deviceId;
-      option.textContent = deviceName(device.label) || `Microphone ${select.length}`;
-      select.append(option);
-    }
+    knownDevices = devices;
   } catch { /* labels need permission; the default entry still works */ }
 
-  // Chrome rotates device ids, and USB microphones get unplugged. A saved id
-  // that is no longer offered would make getUserMedia reject with
-  // OverconstrainedError on every song, so fall back to the system default.
-  if (![...select.options].some((option) => option.value === settings.deviceId)) {
-    settings.deviceId = '';
-    saveSettings();
-  }
-  select.value = settings.deviceId;
+  fillPicker(element<HTMLSelectElement>('mic-device'), 0);
+  fillPicker(element<HTMLSelectElement>('mic-device-2'), 1);
+  element('second-mic-row').hidden = !settings.secondSinger;
+  showMicClash();
 }
 
 function bindSettings(): void {
+  const secondSinger = element<HTMLInputElement>('second-singer');
   const difficulty = element<HTMLSelectElement>('difficulty');
   const delay = element<HTMLInputElement>('delay');
   const threshold = element<HTMLInputElement>('threshold');
@@ -483,6 +628,7 @@ function bindSettings(): void {
   const practice = element<HTMLInputElement>('practice');
   const tuning = element<HTMLInputElement>('tuning-on');
 
+  secondSinger.checked = settings.secondSinger;
   difficulty.value = String(settings.difficulty);
   delay.value = String(settings.micDelay);
   element('delay-out').textContent = `${settings.micDelay} ms`;
@@ -506,7 +652,20 @@ function bindSettings(): void {
   element<HTMLSelectElement>('mic-device').addEventListener('change', (event) => {
     settings.deviceId = (event.target as HTMLSelectElement).value;
     saveSettings();
-    void applyMicDevice();            // take effect now, not next song
+    showMicClash();
+    void applyMicDevice(0);           // take effect now, not next song
+  });
+  element<HTMLSelectElement>('mic-device-2').addEventListener('change', (event) => {
+    settings.secondDeviceId = (event.target as HTMLSelectElement).value;
+    saveSettings();
+    showMicClash();
+    void applyMicDevice(1);
+  });
+  secondSinger.addEventListener('change', () => {
+    settings.secondSinger = secondSinger.checked;
+    saveSettings();
+    element('second-mic-row').hidden = !settings.secondSinger;
+    showMicClash();
   });
   // Plugging a microphone in or pulling it out changes the list.
   navigator.mediaDevices?.addEventListener?.('devicechange', () => {
@@ -524,7 +683,7 @@ function bindSettings(): void {
   threshold.addEventListener('input', () => {
     settings.threshold = Number(threshold.value);
     element('threshold-out').textContent = settings.threshold.toFixed(2);
-    mic?.setThreshold(settings.threshold);
+    for (const attempt of micAttempts) attempt.mic?.setThreshold(settings.threshold);
     saveSettings();
   });
   aec.addEventListener('change', () => { settings.echoCancellation = aec.checked; saveSettings(); });
@@ -538,6 +697,7 @@ function bindSettings(): void {
 }
 
 /* --------------------------------- boot --------------------------------- */
+
 
 async function main(): Promise<void> {
   bindSettings();

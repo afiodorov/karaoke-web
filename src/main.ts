@@ -896,9 +896,14 @@ async function startSong(song: SongEntry): Promise<void> {
  */
 function endSongEarly(): void {
   if (!game) return;
+  // Esc once the words are finished is not stopping early: every line has been
+  // sung and settled, and the only thing cut short is the outro. Saying
+  // "stopped early" there would accuse a singer of quitting a song they
+  // finished.
+  const early = !game.pastLastLine();
   const results = game.results();
   game.stop();
-  showResult(results, true);
+  showResult(results, early);
 }
 
 /** Give up on a song that cannot be played, and say why. */
@@ -1383,7 +1388,9 @@ async function main(): Promise<void> {
     }
     if (event.key === 'ArrowRight') {
       event.preventDefault();
-      game.skipGap();
+      // Past the last word there is no gap left to skip, so the same key goes
+      // to the score instead of doing nothing for the length of the outro.
+      if (!game.skipGap()) game.finishOutro();
     }
     if (event.key === 'ArrowLeft') {
       event.preventDefault();

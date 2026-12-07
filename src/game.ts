@@ -34,6 +34,12 @@ const FREE_WINDOW = 6;
 const LEAD_IN = 2;
 // Only offer to skip a gap at least this long: anything shorter is musical.
 const MIN_SKIPPABLE_GAP = 4;
+/**
+ * How long the last line stays on screen after its final note before the outro
+ * takes the screen — and the backstop for a song whose track length is not
+ * known. This used to be where the whole song ended.
+ */
+const OUTRO_GRACE = 1.5;
 
 /**
  * One singer's colours. Player 1 keeps exactly the single-player palette, so
@@ -214,20 +220,78 @@ export class Game {
     else this.pause();
   }
 
+  /**
+   * When the song ends.
+   *
+   * Emphatically **not** `chart.duration`, which is the end of the last
+   * *note*: a karaoke chart stops at the last word and the recording plays on,
+   * so ending there cut the outro off every song in the library — the last
+   * chord, the fade, the big finish — and threw the room onto the score card
+   * 1.5 s after the final syllable.
+   *
+   * `#END` wins where a chart sets one, since that is exactly what the header
+   * is for. Otherwise the track's own length decides. If that is not known yet
+   * — metadata still loading, or a stream, where `duration` is NaN or Infinity
+   * — the old last-note rule is the backstop, because a song that never ends
+   * is worse than one that ends early.
+   */
+  songEnd(): number {
+    if (this.chart.end !== null) return this.chart.end;
+    const track = this.audio.duration;
+    if (Number.isFinite(track) && track > 0) return track;
+    return this.chart.duration + OUTRO_GRACE;
+  }
+
+  /**
+   * When the singing is over: the last note, plus the microphone delay, which
+   * is how long the scoring keeps running after the music has moved on.
+   */
+  private singingEnd(): number {
+    const last = this.chart.lines[this.chart.lines.length - 1];
+    return last ? last.end + this.settings.micDelay / 1000 : 0;
+  }
+
+  /**
+   * Is there nothing left to sing? Past this every line has been settled, so
+   * the score is the whole score and stopping here is not stopping early.
+   */
+  pastLastLine(now = this.audio.currentTime): boolean {
+    return now >= this.singingEnd();
+  }
+
+  /** Is the track playing itself out, with the words finished? */
+  private inOutro(now: number): boolean {
+    return this.chart.lines.length > 0 && now >= this.singingEnd() + OUTRO_GRACE;
+  }
+
+  /**
+   * Show the score now rather than sitting through the rest of the track.
+   * Refuses while there is still singing to come, so the right arrow goes on
+   * skipping instrumental stretches mid-song instead of ending it.
+   */
+  finishOutro(): boolean {
+    if (!this.pastLastLine()) return false;
+    this.finish();
+    return true;
+  }
+
+  /** The one way a song ends: settle what is unsettled, stop, hand over. */
+  private finish(): void {
+    if (this.finished) return;
+    this.finished = true;
+    this.settleRemainingLines();
+    this.stop();
+    this.onFinish(this.results());
+  }
+
   private readonly loop = (): void => {
     if (!this.running) return;
     const now = this.audio.currentTime;
     this.update(now);
     this.draw(now);
 
-    const over = (this.chart.end !== null && now >= this.chart.end)
-      || now >= this.chart.duration + 1.5
-      || this.audio.ended;
-    if (over && !this.finished) {
-      this.finished = true;
-      this.settleRemainingLines();
-      this.stop();
-      this.onFinish(this.results());
+    if (now >= this.songEnd() || this.audio.ended) {
+      this.finish();
       return;
     }
     requestAnimationFrame(this.loop);
@@ -346,7 +410,12 @@ export class Game {
    * line replayed is not a line paid for twice — for any of them.
    */
   private seek(time: number): void {
-    const target = Math.min(Math.max(time, Math.max(this.chart.start, 0)), this.chart.duration);
+    // The whole song, outro included: clamping to the last note left > unable
+    // to move once the words had finished, and jumping backwards if pressed.
+    const target = Math.min(
+      Math.max(time, Math.max(this.chart.start, 0)),
+      this.songEnd(),
+    );
     for (const scorer of this.scorers) scorer.resyncTo(target);
     this.audio.currentTime = target;
     if (this.video) this.video.currentTime = Math.max(0, target + this.chart.videoGap);
@@ -434,7 +503,10 @@ export class Game {
     if (!line) return;
 
     this.drawStaff(ctx, { x: w * 0.06, y: h * 0.30, w: w * 0.88, h: h * 0.34 }, line, now);
-    this.drawLyrics(ctx, w, h, lineIndex, now);
+    // The staff keeps the last line and the trail just sung on it; the lyrics
+    // give way, because the words are done and a frozen line reads as a hang.
+    if (this.inOutro(now)) this.drawOutro(ctx, w, h, now);
+    else this.drawLyrics(ctx, w, h, lineIndex, now);
     this.drawHud(ctx, w, h, now);
   }
 
@@ -724,6 +796,29 @@ export class Game {
     }
   }
 
+  /**
+   * The outro: the words are finished and the track is playing itself out. It
+   * says so, and says how long for, so that nobody mistakes the last chord of
+   * their song for a frozen laptop — and offers the score to anyone who would
+   * rather not wait for the fade.
+   */
+  private drawOutro(ctx: CanvasRenderingContext2D, w: number, h: number, now: number): void {
+    ctx.textAlign = 'center';
+    ctx.font = `600 ${Math.round(h * 0.044)}px system-ui, -apple-system, sans-serif`;
+    ctx.fillStyle = 'rgba(255,255,255,0.72)';
+    ctx.fillText('That’s the song', w / 2, h * 0.77);
+
+    const left = Math.round(this.songEnd() - now);
+    ctx.font = `500 ${Math.round(h * 0.026)}px system-ui, -apple-system, sans-serif`;
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.fillText(
+      left > 0 ? `playing out · ${left}s · → for the score now` : '→ for the score',
+      w / 2,
+      h * 0.845,
+    );
+    ctx.textAlign = 'left';
+  }
+
   private drawHud(ctx: CanvasRenderingContext2D, w: number, h: number, now: number): void {
     ctx.textAlign = 'right';
     const right = w - h * 0.04;
@@ -758,7 +853,10 @@ export class Game {
     });
     ctx.textAlign = 'left';
 
-    const progress = Math.min(now / Math.max(this.chart.duration, 1), 1);
+    // Against the whole song, outro included: a bar that filled at the last
+    // word then sat still for thirty seconds said the song was over when it
+    // was not.
+    const progress = Math.min(now / Math.max(this.songEnd(), 1), 1);
     ctx.fillStyle = 'rgba(255,255,255,0.18)';
     roundRect(ctx, h * 0.04, h * 0.945, w - h * 0.08, 6, 3);
     ctx.fill();

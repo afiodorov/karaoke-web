@@ -113,17 +113,24 @@ Superstar, Ultrastar.
 A line keeps the staff until it has actually finished, plus the microphone
 delay, so your own line never disappears mid-phrase.
 
+The song runs to the end of the **track**, not to the end of the last word, so
+the outro plays: the last chord, the fade, the big finish. While it plays the
+screen says so and counts it down — a frozen-looking laptop after the final
+syllable is the thing this replaced — and &rarr; or Esc goes straight to the
+score. A chart with an `#END` header ends there instead, which is what the
+header is for.
+
 ## Keys while singing
 
 | key | what it does |
 |---|---|
-| &rarr; | skip an instrumental stretch — the intro, or a gap between verses. It never jumps over singing, so it cannot cost points |
+| &rarr; | skip an instrumental stretch — the intro, or a gap between verses. It never jumps over singing, so it cannot cost points. Once the last word is sung it goes to the score instead, so nobody has to wait out a long fade |
 | &larr; | back to the start of the line just sung; press again to keep stepping back, and from the first line back to the top |
 | &lt; / &gt; | jump a minute back or forward (`,` and `.` do the same, without Shift) |
 | Space | pause and resume |
 | S | open Settings without stopping the song — changing microphone takes effect at once |
 | F | full screen on or off (works on the song list too) |
-| Esc | stop singing and show the score so far; again to the song list |
+| Esc | stop singing and show the score so far; again to the song list. After the last word it is not "stopped early" — the song was finished |
 
 (On the song list the arrows have their own job — see **Picking a song**.)
 

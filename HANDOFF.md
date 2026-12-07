@@ -47,6 +47,18 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   `deviceId: {exact: 'default'}` overrides its remembered per-site choice;
   `ideal` loses. Browsers without that pseudo-device reject `exact`, hence the
   fallback in `Mic.systemDefault`.
+- **`chart.duration` is the end of the last note, not the length of the
+  track.** The parser sets it from the last line (`parser.ts`), and
+  `scan_songs.py` writes the same number into the manifest. Ending the song
+  there cut the outro off every song in the library — the loop stopped 1.5 s
+  after the final syllable. `Game.songEnd()` is the answer to "when does this
+  song end": `#END` if the chart sets one, else `audio.duration`, else the old
+  last-note rule as a backstop for a length that is not known yet. Seeking and
+  the progress bar use it too. Tests pin all three branches.
+- **"Stopped early" is about unsung lines, not about how the song ended.**
+  `Game.pastLastLine()` is the test, and it allows for the microphone delay,
+  because the scoring runs on after the music. Esc during the outro is somebody
+  finishing a song, not quitting one.
 - **The preview and the song must never play at once.** The song list plays
   the preselected song behind itself, on its own `#preview-audio` and
   `#preview-video`. `stopPreview()` is called from `showScreen` (anything but

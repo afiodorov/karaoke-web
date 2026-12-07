@@ -166,6 +166,12 @@ export interface SongResult {
  */
 export interface Playback {
   currentTime: number;
+  /**
+   * The track's own length in seconds — NaN until the metadata is in, and
+   * Infinity for a stream. This is the only thing that knows where a song
+   * ends: the chart stops at the last word, the recording does not.
+   */
+  readonly duration: number;
   readonly paused: boolean;
   readonly ended: boolean;
   play(): Promise<void>;

@@ -31,9 +31,12 @@ function loadChart(folder: string): Chart {
 }
 
 /** A Playback stub the test advances by hand. */
-function fakeAudio(): Playback & { currentTime: number } {
+function fakeAudio(length = Number.NaN): Playback & { currentTime: number } {
   return {
     currentTime: 0,
+    // A track length, where a test cares: `Game.songEnd` falls back to the
+    // chart when this is not a number, which is what most of these want.
+    duration: length,
     paused: false,
     ended: false,
     play: async () => {},
@@ -261,7 +264,11 @@ describe.each(SONGS)('seeking in %s', (folder) => {
     h.game.jump(-60);                                  // past the start
     expect(h.audio.currentTime).toBe(Math.max(chart.start, 0));
     h.game.jump(60 * 60);                              // past the end
-    expect(h.audio.currentTime).toBe(chart.duration);
+    // The end of the *song*, which is the end of the track — the outro is part
+    // of it. This harness has no track, so `songEnd` falls back to a moment
+    // past the last word; either way it is never the last word itself.
+    expect(h.audio.currentTime).toBe(h.game.songEnd());
+    expect(h.game.songEnd()).toBeGreaterThan(chart.duration);
   });
 
   it('rewinding from the first line returns to the top', () => {
@@ -643,5 +650,87 @@ describe('naming the note being sung', () => {
       const fromDetector = 440 * 2 ** ((i - 33) / 12);
       expect(fromName).toBeCloseTo(fromDetector, 6);
     }
+  });
+});
+
+describe('where a song ends', () => {
+  // Two notes at 30 BPM, so a beat is 0.5 s and the last word ends at 10 s.
+  // A real recording of this would run well past that: the outro is the thing
+  // these tests are about.
+  const lines = ['#TITLE:Outro', '#BPM:30', '#GAP:0', ': 0 10 0 a ', ': 10 10 0 b ', '- 25', 'E'];
+  const chart = parseChart(lines.join('\n'));
+  const TRACK = 184;
+
+  /** A game on a track of a given length; NaN means "not known yet". */
+  function gameOn(
+    onChart: Chart,
+    length: number,
+    micDelay = 0,
+  ): { game: Game; audio: Playback & { currentTime: number }; finishes: SongResult[][] } {
+    const audio = fakeAudio(length);
+    const finishes: SongResult[][] = [];
+    const game = new Game({
+      canvas: null,
+      chart: onChart,
+      audio,
+      video: null,
+      mics: [{ currentTone: () => -1 }],
+      settings: { micDelay, difficulty: 1 },
+      onFinish: (results) => finishes.push(results),
+    });
+    return { game, audio, finishes };
+  }
+
+  it('is the end of the track, not the end of the last word', () => {
+    // The bug this guards: chart.duration is the last note, so the song used
+    // to be over 1.5 s after the final syllable and every outro was cut off.
+    expect(chart.duration).toBeCloseTo(10, 9);
+    expect(gameOn(chart, TRACK).game.songEnd()).toBeCloseTo(TRACK, 9);
+  });
+
+  it('obeys #END, which is what the header is for', () => {
+    const ends = parseChart([...lines.slice(0, 3), '#END:8000', ...lines.slice(3)].join('\n'));
+    expect(gameOn(ends, TRACK).game.songEnd()).toBeCloseTo(8, 9);
+  });
+
+  it('falls back to the last word when the track length is unknown', () => {
+    // Metadata not in yet, or a stream: a song that never ends would be worse.
+    expect(gameOn(chart, Number.NaN).game.songEnd()).toBeCloseTo(11.5, 9);
+    expect(gameOn(chart, Number.POSITIVE_INFINITY).game.songEnd()).toBeCloseTo(11.5, 9);
+  });
+
+  it('counts the singing as over only after the microphone delay', () => {
+    const { game } = gameOn(chart, TRACK, 300);
+    expect(game.pastLastLine(9.9)).toBe(false);
+    expect(game.pastLastLine(10.2)).toBe(false);   // the mic is still catching up
+    expect(game.pastLastLine(10.3)).toBe(true);
+  });
+
+  it('will not jump to the score while there is still singing to come', () => {
+    const { game, audio, finishes } = gameOn(chart, TRACK);
+    audio.currentTime = 6;
+    expect(game.finishOutro()).toBe(false);
+    expect(finishes).toHaveLength(0);
+  });
+
+  it('jumps to the score from the outro, with every line settled', () => {
+    const { game, audio, finishes } = gameOn(chart, TRACK);
+    audio.currentTime = 40;                        // deep in the outro
+    expect(game.finishOutro()).toBe(true);
+    expect(finishes).toHaveLength(1);
+    // Nobody sang, so the score is zero — but it is a *settled* zero: the
+    // lines were judged rather than left hanging.
+    expect((finishes[0] as SongResult[])[0]?.total).toBe(0);
+  });
+
+  it('can seek into the outro', () => {
+    // Clamping to the last note left > unable to move once the words had
+    // finished, and jumping backwards if pressed.
+    const { game, audio } = gameOn(chart, TRACK);
+    audio.currentTime = 20;
+    game.jump(60);
+    expect(audio.currentTime).toBeCloseTo(80, 9);
+    game.jump(600);
+    expect(audio.currentTime).toBeCloseTo(TRACK, 9);
   });
 });

@@ -101,6 +101,15 @@ def main():
     overrides = load_overrides()
     songs, skipped = [], []
 
+    # Without this the first thing a stranger runs — npm run dev — ends in a
+    # traceback from os.listdir. There is nothing wrong except that they have
+    # no library yet, and that is worth saying in a sentence.
+    if not os.path.isdir(root):
+        print(f"No song library at {root}.", file=sys.stderr)
+        print("Point SONGS at a folder of UltraStar songs: SONGS=/path/to/songs npm run dev",
+              file=sys.stderr)
+        sys.exit(1)
+
     for name in sorted(os.listdir(root)):
         folder = os.path.join(root, name)
         if not os.path.isdir(folder):

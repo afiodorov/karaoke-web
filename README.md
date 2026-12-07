@@ -1,7 +1,11 @@
 # Sing — a browser karaoke player for an UltraStar song library
 
 Plays the UltraStar `.txt` charts in `~/songs` in a browser, listens through the
-microphone, and scores the singing the way UltraStar Deluxe does. No install for
+microphone, and scores the singing the way UltraStar Deluxe does.
+
+**Bring your own songs.** There is no music, artwork or chart in this
+repository and there never will be: it is a player, and it reads a library you
+already have. Without one `npm run dev` says so and stops. No install for
 whoever is singing: they open a URL.
 
 Nothing here ever writes to the song library. It is read only.
@@ -179,7 +183,10 @@ change applies at once, mid-song, without restarting the track.
     ./scripts/deploy.sh --go --video # with the music videos (~7.3 GB)
 
 Serve it over HTTPS — the microphone will not work otherwise. See
-`Caddyfile.example`; Caddy obtains the certificate itself. Put it behind a
+`Caddyfile.example` (or `deploy/`, which gates on Google accounts instead of a
+password); Caddy obtains the certificate itself. The hostname in both comes
+from `SITE` in the environment, falling back to an example — set it. Put it
+behind a
 password and keep it off search engines.
 
 The `.mp4` files in the library have **no audio stream**: the video plays muted
@@ -228,3 +235,16 @@ against the `.mp3`, which is what UltraStar does too.
   library has one, but a hand-edited USDB chart could.
 - Settings read from localStorage are not validated; a `difficulty` outside
   0..2 would make every song score zero.
+
+## Licence
+
+GPL-2.0-or-later. See [LICENSE](LICENSE).
+
+The scoring, the pitch detection and the chart parsing are ported from
+[UltraStar Deluxe](https://github.com/UltraStar-Deluxe/USDX) — `UNote.pas`,
+`URecord.pas`, `USong.pas`, `UBeatTimer.pas` and `UScreenSingController.pas`,
+cited by line throughout the source. USDX is GPL-2.0-or-later, so this is too:
+a port of its rules is a derivative work of it, and the same licence is the
+honest way to carry that. The comments naming the Pascal it came from are the
+attribution, and they are worth keeping for their own sake — they are why the
+numbers here match what the desktop game does.

@@ -3,7 +3,10 @@
 # microphone requires: getUserMedia only works on HTTPS or localhost.
 #
 # Make the password hash with:  caddy hash-password
-sing.fiodorov.es {
+#
+# {$SITE:...} is Caddy's environment placeholder: set SITE to the real
+# hostname, or Caddy serves the example and answers for nobody.
+{$SITE:sing.example.com} {
 	root * /srv/sing/app
 
 	basic_auth {

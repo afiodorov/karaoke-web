@@ -1,0 +1,10 @@
+# One Google address per line. Anyone here can sing; anyone not here cannot.
+# oauth2-proxy re-reads this file when it changes, so no restart is needed.
+# Copy to the box as oauth2-proxy-google/family-emails.txt, beside the compose
+# file. The real one is gitignored: it has real addresses in it.
+# They must be Google accounts; example.com is used here because RFC 2606
+# reserves it, so nothing in this file is somebody's real address.
+you@example.com
+first-singer@example.com
+second-singer@example.com
+third-singer@example.com

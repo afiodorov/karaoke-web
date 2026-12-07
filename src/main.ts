@@ -34,8 +34,21 @@ function element<T extends HTMLElement>(id: string): T {
   return found as T;
 }
 
+/**
+ * Where the song library is served from. Relative by default, so the app and
+ * the library share an origin and the session cookie covers both. Point
+ * VITE_SONGS_BASE at an absolute URL to move the library elsewhere — a bucket,
+ * another host — without touching anything else. A trailing slash is added if
+ * it is missing, because every caller concatenates straight onto it.
+ *
+ * Cross-origin, `<audio>`, `<video>` and `<img>` still load without CORS
+ * headers, but the chart is read with fetch() and so needs
+ * Access-Control-Allow-Origin on whatever serves it.
+ */
+const SONGS_BASE = (import.meta.env.VITE_SONGS_BASE ?? 'songs/').replace(/\/?$/, '/');
+
 const songUrl = (song: SongEntry, file: string): string =>
-  `songs/${encodeURIComponent(song.id)}/${encodeURIComponent(file)}`;
+  `${SONGS_BASE}${encodeURIComponent(song.id)}/${encodeURIComponent(file)}`;
 
 let songs: SongEntry[] = [];
 /**

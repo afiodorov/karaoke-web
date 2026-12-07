@@ -1,0 +1,81 @@
+# The family karaoke site, as a site block for an existing Caddy.
+#
+# Paste this block into your Caddyfile and add the oauth2-proxy-google service
+# from deploy/oauth2-proxy-google.yml.
+#
+# {$SITE:sing.example.com} is Caddy's own environment placeholder: set SITE in
+# the environment Caddy runs in — in Docker, an entry in .env passed through to
+# the caddy service — and it is the hostname of the site. Without it Caddy
+# falls back to the example, and answers on a hostname nobody is asking for,
+# so set it before pasting this anywhere real.
+#
+# Why this does not reuse an existing auth snippet: one gating on GitHub logins
+# is no use to a family with no GitHub accounts. This gates on Google emails
+# instead, and serves files from disk rather than proxying a container.
+#
+# Why the callback lives here and not on a shared auth.* host: a shared host is
+# what you need when one OAuth app serves many sites, because a provider allows
+# exactly one callback URL. Here there is exactly one site, so the callback can
+# sit on its own hostname and the cookie needs no cross-subdomain whitelist.
+{$SITE:sing.example.com} {
+	# oauth2-proxy's own endpoints, ungated — this is where a browser with no
+	# session gets sent. It has to be `handle` and not a bare
+	# `reverse_proxy /oauth2/* ...`, because `handle` sorts after
+	# `forward_auth` in Caddy's directive order, so a top-level forward_auth
+	# would gate the sign-in page itself and loop forever.
+	handle /oauth2/* {
+		reverse_proxy oauth2-proxy-google:4180 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Uri {uri}
+		}
+	}
+
+	handle {
+		# `route` and not bare directives: Caddy would otherwise sort these by
+		# its own directive order, and the file servers must run *after* the
+		# auth check, not before it.
+		route {
+			# One subrequest to /oauth2/auth per incoming request: 202 means
+			# signed in, 401 means not. Note that the browse screen asks for
+			# 137 cover images, so first paint is 137 subrequests — they are
+			# sub-millisecond on the Docker network, and the long
+			# Cache-Control below means repeat visits re-request almost none.
+			forward_auth oauth2-proxy-google:4180 {
+				uri /oauth2/auth
+				header_up X-Real-IP {remote_host}
+
+				# The Google email of the session, via --set-xauthrequest.
+				# Caddy overwrites whatever the client sent, so it cannot be
+				# spoofed — the same reasoning as the staging snippet.
+				copy_headers X-Auth-Request-User
+
+				@error status 401
+				handle_response @error {
+					redir * /oauth2/start?rd={uri}
+				}
+			}
+
+			# The song library: 7.3 GB of audio, art and video straight off
+			# the disk. file_server does Range requests, which is what makes
+			# seeking inside a 61 MB video work.
+			handle_path /songs/* {
+				root * /srv/sing/songs
+				# For the day the library moves to a bucket: the charts are
+				# read with fetch(), which needs CORS, while audio, video and
+				# images do not. Set it now so the move changes one env var
+				# and not this file. Harmless while same-origin.
+				header Access-Control-Allow-Origin "*"
+				header Cache-Control "public, max-age=604800"
+				file_server
+			}
+
+			# The app itself.
+			handle {
+				root * /srv/sing/app
+				header /*.html Cache-Control "no-cache"
+				file_server
+				encode gzip
+			}
+		}
+	}
+}

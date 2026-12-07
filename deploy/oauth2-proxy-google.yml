@@ -1,0 +1,85 @@
+# An oauth2-proxy for the family karaoke site, as a service for an existing
+# docker-compose.yml.
+#
+# Paste this service into your compose file and add the site block from
+# deploy/Caddyfile.sing to the Caddyfile. SITE is the site's hostname and comes
+# from .env, the same one the Caddyfile reads; the fallback is an example, so
+# set it or the redirect and the cookie will name a host nobody owns.
+#
+# ALSO REQUIRED, on the `caddy` service: Caddy runs in a container, so the
+# library has to be visible inside it or every request 404s. Add
+#
+#     - /srv/sing:/srv/sing:ro
+#
+# to caddy's volumes. Read-only: Caddy only ever serves these bytes, and the
+# library is the one thing on this box with no backup.
+#
+# A separate instance, rather than a second provider on a proxy you already
+# run: two providers are different credentials with different callbacks, and
+# this one gates a different audience (a family, by email) on its own
+# hostname. Keeping them apart also means a mistake here cannot lock you out
+# of whatever else that proxy guards.
+
+  oauth2-proxy-google:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.4
+    restart: unless-stopped
+    command:
+      - --provider=google
+      - --http-address=0.0.0.0:4180
+
+      # Caddy is the only thing that can reach this container, and it is what
+      # sets X-Forwarded-*. Without this oauth2-proxy ignores those headers and
+      # redirects users back to itself instead of to the app.
+      - --reverse-proxy=true
+      - --trusted-proxy-ip=${CADDY_SUBNET:-172.28.0.0/16}
+
+      # One app behind this proxy, so the callback sits on the app's own host
+      # and needs no shared auth.* hostname and no --whitelist-domain. Register
+      # exactly this URL in the Google Cloud console.
+      - --redirect-url=https://${SITE:-sing.example.com}/oauth2/callback
+
+      # One host, so the cookie is scoped to it rather than to a wildcard.
+      - --cookie-domain=${SITE:-sing.example.com}
+      - --cookie-secure=true
+      # The Google callback is a cross-site top-level GET
+      # (accounts.google.com -> the site). Lax lets the CSRF cookie ride
+      # along; strict would not.
+      - --cookie-samesite=lax
+      # Thirty days, not the 168h default: this is a family singing at
+      # weekends, and being thrown back to a login screen mid-party is the
+      # kind of thing that makes people give up on it.
+      - --cookie-expire=720h
+      - --cookie-refresh=0
+
+      # THE ALLOWLIST. This is the whole of the authorization.
+      #
+      # Do NOT add --email-domain here. With --provider=google,
+      # `--email-domain=*` admits every Google account on earth, and
+      # `--email-domain=gmail.com` admits every Gmail account on earth — and
+      # either would serve the entire song library to them. Verified against
+      # this exact image: --authenticated-emails-file satisfies oauth2-proxy's
+      # "one of email-domain / authenticated-emails-file / htpasswd-file"
+      # requirement on its own.
+      #
+      # oauth2-proxy watches this file, so adding a singer takes effect
+      # without restarting the container.
+      - --authenticated-emails-file=/etc/oauth2-proxy/family-emails.txt
+
+      # Straight to Google instead of an interstitial "Sign in with Google".
+      - --skip-provider-button=true
+      # Puts the Google email in X-Auth-Request-User on /oauth2/auth
+      # responses, which the Caddyfile's copy_headers depends on.
+      - --set-xauthrequest=true
+      - --silence-ping-logging=true
+    volumes:
+      # The directory, not the file — the same reason the Caddy mount gives: a
+      # single-file bind mount pins the inode, and an editor that saves by
+      # rename would leave the container watching a file nobody writes to.
+      - ./oauth2-proxy-google:/etc/oauth2-proxy:ro
+    environment:
+      # Distinct keys in .env, mapped onto the names oauth2-proxy expects, so
+      # the two proxies do not share credentials.
+      OAUTH2_PROXY_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:?set it in .env}
+      OAUTH2_PROXY_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:?set it in .env}
+      OAUTH2_PROXY_COOKIE_SECRET: ${GOOGLE_OAUTH_COOKIE_SECRET:?set it in .env}
+    networks: [staging]

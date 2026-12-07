@@ -1,8 +1,8 @@
 # Handoff
 
-Browser karaoke for an UltraStar song library. Built so two parents — and a
-girlfriend in another household — can sing without installing anything or
-hunting for songs.
+Browser karaoke for an UltraStar song library. Built so a few people in
+different households can sing without installing anything or hunting for
+songs.
 
 ## Where things are
 
@@ -18,7 +18,8 @@ hunting for songs.
 | `scripts/check_timing.py` | finds mistimed charts across the whole library |
 | `scripts/fix_gap.py` | rewrites a chart's `#GAP` line, byte for byte |
 | `scripts/vocal_signal.py` | mid-minus-side vocal isolator used by the checker |
-| `scripts/deploy.sh` | build + rsync to the server. **Never yet run.** |
+| `scripts/deploy.sh` | build + rsync to the server. Run 2026-12-07. |
+| `deploy/` | the box's side: Caddy site block, the Google oauth2-proxy, the email allowlist |
 | `CHART-TIMING.md` | which charts were mistimed, what was changed, and why |
 
 `~/songs` is the library and has **no backup**. Charts are backed up at
@@ -60,8 +61,8 @@ discards everything after `P1` (`parser.ts:61`). Exactly one chart in the
 library is a duet (Luis Fonsi & Demi Lovato — Échame la culpa), so duet charts
 are not the interesting case.
 
-**The interesting case is two people on one track** — parents singing together,
-or against each other.
+**The interesting case is two people on one track** — two singers together, or
+against each other.
 
 **Step 1, the `Scorer` extraction, is done.** `src/scorer.ts` owns everything
 personal to a voice: `score`, `scoreGolden`, `scoreLine`, `snapshots`,
@@ -134,19 +135,60 @@ and `main.ts`'s `applySingerCount` opens or stops the microphone to match.
   including that joining disturbs nothing for the singer already there, and
   that a joiner who arrives during the intro is scored like everybody else.
 
-## Then: deploying
+## Deploying
 
-Not yet run, and it needs a decision or two.
+**Run, as of 2026-12-07.** The app and 698 MB of audio and art are on the box
+at `/srv/sing`; videos have not been sent yet (`--go --video` tops them up, and
+rsync is incremental so it only moves the mp4s).
 
 - `./scripts/deploy.sh` dry-runs by default; `--go` sends audio and art
   (~700 MB), `--go --video` sends videos too (~7.3 GB). Defaults to
   `HOST=linuxbox`, `REMOTE=/srv/sing`.
-- `Caddyfile.example` is the server side: automatic HTTPS (the microphone
-  **requires** it), basic auth, long cache on `/songs/*`. Make the hash with
-  `caddy hash-password`.
+- **`/srv` is root-owned**, so the script's own `mkdir -p` cannot create
+  `/srv/sing` — it was made once by hand with `sudo` and `chown` to the user
+  the deploy runs as. A fresh server needs that again before the first run.
+- The box is a small VPS that was already there. The whole library with video
+  is a fraction of one per cent of its disk, and a family singing at weekends
+  is nowhere near its traffic allowance, so hosting this costs nothing on top
+  of a server that already existed.
+
+### The server side
+
+`deploy/` holds what goes on the box; `Caddyfile.example` is the older
+standalone version, kept for a server that is not this one.
+
+| file | where it goes |
+|---|---|
+| `deploy/Caddyfile.sing` | a site block in the box's `Caddyfile` |
+| `deploy/oauth2-proxy-google.yml` | a service in the box's `docker-compose.yml` |
+| `deploy/family-emails.txt.example` | `oauth2-proxy-google/family-emails.txt`, beside it |
+
+The hostname in both is `SITE`, read from the environment with the example as
+a fallback, so the repo never carries it. **Set `SITE` in the box's `.env`
+before pasting either file**, or Caddy will answer on `sing.example.com` and
+the OAuth redirect will name a host nobody owns. The real allowlist, which has
+real email addresses in it, is gitignored — only the `.example` is here.
+
+**Auth is Google, not a password.** A box that already runs an oauth2-proxy
+for something else is likely gating on a provider the family has no accounts
+for — ours gated on *GitHub* — so the karaoke site gets a second instance with
+`--provider=google` and an email allowlist. Caddy then serves `/songs/*` from disk behind that
+cookie — the browser attaches it to `<audio>`, `<video>` and `<img>` by itself,
+and `file_server` does the Range requests that make seeking inside a 61 MB
+video work. No application code is involved in authentication at all.
+
+- **Never add `--email-domain` to the Google proxy.** `*` admits every Google
+  account alive and `gmail.com` admits every Gmail account alive, and either
+  would serve the whole library to them. `--authenticated-emails-file` meets
+  oauth2-proxy's "one of email-domain / authenticated-emails-file /
+  htpasswd-file" requirement on its own — verified against v7.15.4.
+- oauth2-proxy **watches** the allowlist file, so adding a singer needs no
+  restart.
+- Automatic HTTPS, which the microphone **requires**: `getUserMedia` works only
+  on HTTPS or localhost.
 - Keep it out of search engines.
-- **Three households, not one.** Parents and girlfriend are separate users with
-  separate browsers. Settings, gap corrections and the chosen microphone all
+- **Three households, not one.** Each singer is a separate user with their own
+  browser. Settings, gap corrections and the chosen microphone all
   live in `localStorage`, so each gets their own — which is right for
   microphone and delay, but means a gap fix made by one does not reach the
   others. That is the argument for the next item.
@@ -173,6 +215,30 @@ Then the long-term shape: the tuning keys write straight through to the chart
 file in dev, `song-overrides.json` disappears, and the chart is the single
 source of truth for both this app and UltraStar. `public/songs.json` can stay —
 it is a generated build artefact, not state.
+
+## Long term: the box is temporary
+
+It is expected to go away, so the library has to be movable without the family
+noticing. Two separate indirections, and neither one needs the app rehosted:
+
+- **`VITE_SONGS_BASE`** (`main.ts`) is where the library lives, relative by
+  default so the app and the library share an origin and one cookie covers
+  both. Point it at an absolute URL to move the library. Cross-origin,
+  `<audio>`, `<video>` and `<img>` still load with no CORS headers, but the
+  chart is read with `fetch()` and needs `Access-Control-Allow-Origin` — which
+  `deploy/Caddyfile.sing` already sets, so the move does not touch it.
+- **DNS** is where the *app* lives. The hostname must stay the same whatever
+  serves it, because **`localStorage` is keyed to origin**:
+  changing the hostname silently throws away everyone's microphone choice,
+  their calibrated `micDelay` and every gap correction they ever made.
+
+The likely home for the library is Cloudflare R2: the 7.3 GB fits its 10 GB
+free tier and **egress is free**, which is the number that matters when a video
+averages 61 MB — on S3 the same evening's singing is billed per gigabyte. Both
+serve Range requests, so seeking survives the move. What R2 cannot do is
+`basic_auth`; the equivalent of the Google gate there is Cloudflare Access with
+Google as the IdP, free for up to 50 users, which keeps the cookie model
+identical to the one on the box today.
 
 ## Known loose ends
 

@@ -2,3 +2,12 @@ node_modules/
 dist/
 public/songs.json
 .DS_Store
+
+# The real allowlist has the family's own email addresses in it. Only the
+# .example belongs in the repo.
+deploy/family-emails.txt
+
+# Never: the OAuth client secret and cookie secret live in one of these.
+.env
+.env.*
+!.env.example

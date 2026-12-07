@@ -1,7 +1,7 @@
 // Drives the real Game through its scoring path with synthetic singers.
 // No browser, no canvas: Game.update() touches no DOM, which is the point.
 
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -11,7 +11,13 @@ import type { Scorer } from '../src/game';
 import type { Chart, Difficulty, Note, Playback, SongResult } from '../src/types';
 
 const LIBRARY = process.env.SONGS ?? join(homedir(), 'songs');
-const SONGS = ['ABBA - Dancing Queen', 'Nirvana - Smells Like Teen Spirit'];
+// The charts these tests drive. Dropped when they are not on this machine, so
+// everything below that builds its own chart still runs for somebody who has
+// cloned this and has no library — the same bargain tests/library.test.ts
+// makes. `describe.each([])` registers nothing, which is what keeps the chart
+// loading in each block from running at all.
+const SONGS = ['ABBA - Dancing Queen', 'Nirvana - Smells Like Teen Spirit']
+  .filter((folder) => existsSync(join(LIBRARY, folder)));
 
 function chartText(folder: string): string {
   const dir = join(LIBRARY, folder);

@@ -649,8 +649,10 @@ export class Game {
   }
 
   /**
-   * What a key just did, or why it did nothing. Bottom centre, above the
-   * progress bar, on its own plate so it is legible over a music video.
+   * What a key just did, or why it did nothing. Bottom left, on its own plate
+   * so it is legible over a music video: centred it landed on the next-line
+   * preview, and anywhere lower it landed on the progress bar. Left of the
+   * lyrics, which are centred, there is nothing to collide with.
    */
   private drawToast(ctx: CanvasRenderingContext2D, w: number, h: number): void {
     const note = this.note;
@@ -666,18 +668,19 @@ export class Game {
     const width = ctx.measureText(note.text).width;
     const padX = fontSize * 0.9;
     const padY = fontSize * 0.55;
-    const y = h * 0.905;
+    const x = w * 0.06;                 // the staff's own left edge
+    const y = h * 0.9;
 
     ctx.save();
     ctx.globalAlpha = Math.min(1, (TOAST_MS - age) / TOAST_FADE_MS);
     ctx.fillStyle = 'rgba(8, 10, 24, 0.82)';
-    roundRect(ctx, w / 2 - width / 2 - padX, y - fontSize / 2 - padY,
+    roundRect(ctx, x, y - fontSize / 2 - padY,
       width + padX * 2, fontSize + padY * 2, (fontSize + padY * 2) / 2);
     ctx.fill();
-    ctx.textAlign = 'center';
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = 'rgba(255,255,255,0.88)';
-    ctx.fillText(note.text, w / 2, y);
+    ctx.fillText(note.text, x + padX, y);
     ctx.restore();
     ctx.textAlign = 'left';
   }

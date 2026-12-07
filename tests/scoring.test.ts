@@ -1,0 +1,448 @@
+// Drives the real Game through its scoring path with synthetic singers.
+// No browser, no canvas: Game.update() touches no DOM, which is the point.
+
+import { readFileSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { parseChart } from '../src/parser';
+import { DETECTION_BEAT_OFFSET, Game, MAX_SONG_SCORE, noteName, ratingFor } from '../src/game';
+import type { Chart, Difficulty, Note, Playback } from '../src/types';
+
+const LIBRARY = process.env.SONGS ?? join(homedir(), 'songs');
+const SONGS = ['ABBA - Dancing Queen', 'Nirvana - Smells Like Teen Spirit'];
+
+function chartText(folder: string): string {
+  const dir = join(LIBRARY, folder);
+  const txt = readdirSync(dir).find((file) => file.toLowerCase().endsWith('.txt'));
+  if (!txt) throw new Error(`no .txt in ${dir}`);
+  return readFileSync(join(dir, txt), 'utf8');
+}
+
+function loadChart(folder: string): Chart {
+  return parseChart(chartText(folder));
+}
+
+/** A Playback stub the test advances by hand. */
+function fakeAudio(): Playback & { currentTime: number } {
+  return {
+    currentTime: 0,
+    paused: false,
+    ended: false,
+    play: async () => {},
+    pause: () => {},
+  };
+}
+
+interface Harness {
+  game: Game;
+  audio: Playback & { currentTime: number };
+  /** Run the clock up to `until`, as frames would. */
+  advanceTo(until: number, stepSeconds?: number): void;
+}
+
+function harness(
+  chart: Chart,
+  singer: (time: number) => number,
+  difficulty: Difficulty = 1,
+  maxCatchupBeats?: number,
+): Harness {
+  const audio = fakeAudio();
+  const game = new Game({
+    canvas: null,
+    chart,
+    audio,
+    video: null,
+    mic: { currentTone: () => singer(audio.currentTime) },
+    settings: { micDelay: 0, difficulty },
+    onFinish: () => {},
+    ...(maxCatchupBeats === undefined ? {} : { maxCatchupBeats }),
+  });
+  return {
+    game,
+    audio,
+    advanceTo(until, stepSeconds) {
+      const step = stepSeconds ?? chart.beatDuration;
+      for (let t = audio.currentTime; t <= until; t += step) {
+        audio.currentTime = t;
+        game.update(t);
+      }
+    },
+  };
+}
+
+function run(
+  chart: Chart,
+  singer: (time: number) => number,
+  difficulty: Difficulty = 1,
+  stepSeconds?: number,
+  maxCatchupBeats?: number,
+): Game {
+  const h = harness(chart, singer, difficulty, maxCatchupBeats);
+  h.advanceTo(chart.duration + 0.5, stepSeconds);
+  h.game.settleRemainingLines();
+  return h.game;
+}
+
+/**
+ * Always sings the pitch class of whichever note is currently due.
+ *
+ * It reads the same detection beat the scorer does, half a beat behind the
+ * lyric beat (UltraStar's MidBeatD). Using the lyric beat here would make the
+ * singer disagree with the scorer at every note boundary, which measures the
+ * offset rather than the scoring arithmetic these tests are about.
+ */
+function perfectSinger(chart: Chart): (time: number) => number {
+  const notes = chart.lines.flatMap((line) => line.notes);
+  let i = 0;
+  return (time) => {
+    const beat = Math.floor(DETECTION_BEAT_OFFSET + chart.beatOf(time));
+    // The clock can move backwards when a line is rewound.
+    if (i >= notes.length || (notes[i] as Note).beat > beat) i = 0;
+    let note = notes[i];
+    while (note && note.beat + note.duration <= beat) {
+      i += 1;
+      note = notes[i];
+    }
+    if (!note || note.beat > beat) return -1;
+    return ((note.tone % 12) + 12) % 12;
+  };
+}
+
+function offBy(chart: Chart, semitones: number): (time: number) => number {
+  const perfect = perfectSinger(chart);
+  return (time) => {
+    const tone = perfect(time);
+    return tone < 0 ? -1 : (tone + semitones + 12) % 12;
+  };
+}
+
+describe.each(SONGS)('%s', (folder) => {
+  const chart = loadChart(folder);
+
+  it('a perfect singer scores exactly 10000', () => {
+    const game = run(chart, perfectSinger(chart));
+    const result = game.result();
+    expect(result.total).toBe(10_000);
+    expect(result.notes).toBeGreaterThan(0);
+    expect(result.golden).toBeGreaterThan(0);
+    expect(result.lineBonus).toBe(1_000);
+  });
+
+  it('does not credit whole seconds of beats to one pitch sample', () => {
+    // requestAnimationFrame stops in a background tab while the audio clock
+    // runs on. Catching up by scoring every missed beat against the single
+    // pitch sample taken on return hands out points for a stretch nobody sang,
+    // so the catch-up is bounded. One-second frames, same singer, cap off vs on:
+    const unbounded = run(chart, perfectSinger(chart), 1, 1.0, Infinity);
+    const bounded = run(chart, perfectSinger(chart), 1, 1.0);
+    expect(bounded.total).toBeLessThan(unbounded.total);
+    expect(bounded.total).toBeGreaterThan(0);
+  });
+
+  it('shows a breakdown that adds up to the total', () => {
+    // The three figures on the result card are rounded in three different
+    // ways; they have to be rounded once, together, or they do not sum.
+    for (const difficulty of [0, 1, 2] as Difficulty[]) {
+      for (const semitones of [0, 1, 2]) {
+        const result = run(chart, offBy(chart, semitones), difficulty).result();
+        expect(result.notes + result.golden + result.lineBonus).toBe(result.total);
+        for (const part of [result.notes, result.golden, result.lineBonus]) {
+          expect(part % 10).toBe(0);
+        }
+      }
+    }
+  });
+
+  it('silence scores 0', () => {
+    expect(run(chart, () => -1).total).toBe(0);
+  });
+
+  it('folds octaves, so chart tones outside 0..11 still match', () => {
+    // These charts carry tones well outside one octave.
+    expect(chart.minTone < 0 || chart.maxTone > 11).toBe(true);
+    expect(run(chart, perfectSinger(chart)).total).toBe(10_000);
+  });
+
+  it.each([
+    { semitones: 1, difficulty: 0 as Difficulty, expected: 10_000 },
+    { semitones: 1, difficulty: 1 as Difficulty, expected: 10_000 },
+    { semitones: 1, difficulty: 2 as Difficulty, expected: 0 },
+    { semitones: 2, difficulty: 0 as Difficulty, expected: 10_000 },
+    { semitones: 2, difficulty: 1 as Difficulty, expected: 0 },
+  ])('$semitones semitones off at difficulty $difficulty scores $expected',
+    ({ semitones, difficulty, expected }) => {
+      expect(run(chart, offBy(chart, semitones), difficulty).total).toBe(expected);
+    });
+});
+
+describe.each(SONGS)('seeking in %s', (folder) => {
+  const chart = loadChart(folder);
+  const line = (i: number) => chart.lines[i] as (typeof chart.lines)[number];
+
+  /** Where a line is entered from: up to 2 s of run-up, but never inside the
+   *  line before it. */
+  const entryOf = (i: number): number => {
+    const previousEnd = i > 0 ? line(i - 1).end : 0;
+    return line(i).start - Math.min(2, Math.max(0, line(i).start - previousEnd));
+  };
+
+  it('skips the intro to just before the first line', () => {
+    const h = harness(chart, perfectSinger(chart));
+    h.advanceTo(0.5);
+    expect(h.game.skipGap()).toBe(true);
+    expect(h.audio.currentTime).toBeCloseTo(entryOf(0), 6);
+    expect(h.audio.currentTime).toBeLessThan(line(0).start);
+  });
+
+  it('will not skip while a line is being sung', () => {
+    const h = harness(chart, perfectSinger(chart));
+    h.advanceTo(line(0).start + 0.1);
+    expect(h.game.skipGap()).toBe(false);
+  });
+
+  it('rewinds to the entry of the line just sung, not into the one before', () => {
+    const h = harness(chart, perfectSinger(chart));
+    h.advanceTo(line(1).end + 0.2);
+    h.game.rewind();
+    expect(h.audio.currentTime).toBeCloseTo(entryOf(1), 6);
+    expect(h.audio.currentTime).toBeGreaterThanOrEqual(line(0).end);
+  });
+
+  it('steps back another line when pressed again', () => {
+    const h = harness(chart, perfectSinger(chart));
+    h.advanceTo(line(2).end + 0.2);
+    h.game.rewind();
+    h.game.rewind();
+    expect(h.audio.currentTime).toBeCloseTo(entryOf(1), 6);
+  });
+
+  it('does not pay twice for a line that is sung again', () => {
+    const straight = harness(chart, perfectSinger(chart));
+    straight.advanceTo(line(1).end + 0.2);
+    const expected = straight.game.result();
+
+    const replayed = harness(chart, perfectSinger(chart));
+    replayed.advanceTo(line(1).end + 0.2);
+    replayed.game.rewind();                  // back to the second line
+    expect(replayed.game.total).toBeLessThan(expected.total); // its points went back
+    replayed.advanceTo(line(1).end + 0.2);   // and sing it again, perfectly
+    expect(replayed.game.result()).toEqual(expected);
+  });
+
+  it('jumps a minute at a time, staying inside the song', () => {
+    const h = harness(chart, perfectSinger(chart));
+    h.advanceTo(30);
+    const from = h.audio.currentTime;          // the harness lands on a frame
+    h.game.jump(60);
+    expect(h.audio.currentTime).toBeCloseTo(from + 60, 6);
+    h.game.jump(-60);
+    expect(h.audio.currentTime).toBeCloseTo(from, 6);
+    h.game.jump(-60);                                  // past the start
+    expect(h.audio.currentTime).toBe(Math.max(chart.start, 0));
+    h.game.jump(60 * 60);                              // past the end
+    expect(h.audio.currentTime).toBe(chart.duration);
+  });
+
+  it('rewinding from the first line returns to the top', () => {
+    const h = harness(chart, perfectSinger(chart));
+    h.advanceTo(0.5);
+    h.game.skipGap();
+    h.game.rewind();
+    expect(h.audio.currentTime).toBe(Math.max(chart.start, 0));
+  });
+});
+
+describe.each(SONGS)('the staff in %s', (folder) => {
+  const chart = loadChart(folder);
+
+  it('never replaces a line while it is still being sung', () => {
+    // The bug this guards: a 2 s run-up on the next line starts before the
+    // current one ends whenever the gap between them is shorter than that —
+    // which in a busy song is almost every line. The staff would jump away
+    // mid-line and take the singer's own trail with it.
+    const h = harness(chart, () => -1);
+    for (let i = 1; i < chart.lines.length; i++) {
+      const previous = chart.lines[i - 1] as (typeof chart.lines)[number];
+      const shown = h.game.displayedLineIndex(previous.end - 0.001);
+      expect(shown, `line ${i} showed while line ${i - 1} was still running`)
+        .toBeLessThanOrEqual(i - 1);
+    }
+  });
+
+  it('still shows each line before its first note arrives', () => {
+    const h = harness(chart, () => -1);
+    for (let i = 0; i < chart.lines.length; i++) {
+      const line = chart.lines[i] as (typeof chart.lines)[number];
+      expect(h.game.displayedLineIndex(line.start), `line ${i} was late`).toBe(i);
+    }
+  });
+});
+
+describe.each(SONGS)('tuning the gap of %s', (folder) => {
+  const text = chartText(folder);
+  const chart = parseChart(text);
+
+  it('shifts every time in the chart by the offset, and nothing else', () => {
+    const later = parseChart(text, 250);
+    expect(later.gap).toBeCloseTo(chart.gap + 0.25, 9);
+    expect(later.gapOffset).toBe(250);
+    expect(later.lines.length).toBe(chart.lines.length);
+    expect(later.scoreValue).toBe(chart.scoreValue);
+    for (let i = 0; i < chart.lines.length; i++) {
+      const a = chart.lines[i] as (typeof chart.lines)[number];
+      const b = later.lines[i] as (typeof later.lines)[number];
+      expect(b.start - a.start).toBeCloseTo(0.25, 9);
+      expect(b.end - a.end).toBeCloseTo(0.25, 9);
+      expect(b.startBeat).toBe(a.startBeat);   // beats are untouched
+    }
+    expect(later.beatOf(chart.timeOf(100) + 0.25)).toBeCloseTo(100, 9);
+  });
+
+  it('a tap yields the offset that lands the shown line on the tap', () => {
+    const h = harness(chart, () => -1);
+    const second = chart.lines[1] as (typeof chart.lines)[number];
+    const heardAt = second.start + 0.18;   // the chart is 180 ms early
+
+    // The staff is showing that line at that moment, so the tap is unambiguous
+    // even though the next syllable is only a few hundred ms away.
+    const target = h.game.displayedLineStart(heardAt);
+    expect(target).toBeCloseTo(second.start, 9);
+    const offset = (heardAt - (target as number)) * 1000;
+    expect(offset).toBeCloseTo(180, 6);
+
+    const tuned = parseChart(text, offset);
+    expect(tuned.lines[1]?.start).toBeCloseTo(heardAt, 9);
+  });
+
+  it('tapping is not fooled by syllables that sit close together', () => {
+    // The failure this guards: aligning to the nearest NOTE snaps to the wrong
+    // syllable once the error passes half the gap between syllables, which in
+    // a quick song is under 200 ms.
+    const h = harness(chart, () => -1);
+    const second = chart.lines[1] as (typeof chart.lines)[number];
+    const notes = second.notes;
+    const spacing = (notes[1] as Note).beat - (notes[0] as Note).beat;
+    expect(spacing * chart.beatDuration).toBeLessThan(0.6);   // they really are close
+
+    const heardAt = second.start + 0.18;
+    expect(h.game.displayedLineStart(heardAt)).toBeCloseTo(second.start, 9);
+  });
+
+  it('retunes mid-song without moving the audio, and drops the stale score', () => {
+    const h = harness(chart, perfectSinger(chart));
+    h.advanceTo((chart.lines[1] as (typeof chart.lines)[number]).end + 0.2);
+    expect(h.game.total).toBeGreaterThan(0);
+    const playhead = h.audio.currentTime;
+
+    h.game.retune(parseChart(text, 120));
+    expect(h.audio.currentTime).toBe(playhead);   // the song keeps playing
+    expect(h.game.total).toBe(0);                 // judged against the old gap
+  });
+});
+
+describe.each(SONGS)('rating mid-song in %s', (folder) => {
+  const chart = loadChart(folder);
+
+  it('calls a flawless singer a star from early on, not tone deaf', () => {
+    // The complaint this fixes: a running total judged against whole-song
+    // thresholds reads "Tone Deaf" for most of a perfect run.
+    const h = harness(chart, perfectSinger(chart));
+    const third = chart.lines[Math.floor(chart.lines.length / 3)] as (typeof chart.lines)[number];
+    h.advanceTo(third.end + 0.2);
+
+    expect(h.game.total).toBeLessThan(MAX_SONG_SCORE / 2);   // only part sung
+    expect(h.game.pace).toBeGreaterThan(9800);               // but sung perfectly
+    expect(h.game.result().rating).toBe('Ultrastar');
+  });
+
+  it('still calls a silent singer tone deaf', () => {
+    const h = harness(chart, () => -1);
+    const third = chart.lines[Math.floor(chart.lines.length / 3)] as (typeof chart.lines)[number];
+    h.advanceTo(third.end + 0.2);
+    expect(h.game.pace).toBe(0);
+    expect(h.game.result().rating).toBe('Tone Deaf');
+  });
+
+  it('is unchanged once the whole song has been sung', () => {
+    const h = harness(chart, perfectSinger(chart));
+    h.advanceTo(chart.duration + 1);
+    // At the end everything has been on offer, so pace and total agree and the
+    // final rating is exactly what it always was.
+    expect(h.game.pace).toBeCloseTo(h.game.total, 6);
+    expect(h.game.result().rating).toBe(ratingFor(h.game.total));
+  });
+
+  it('tracks a run that starts badly and improves', () => {
+    const half = Math.floor(chart.lines.length / 2);
+    const turn = (chart.lines[half] as (typeof chart.lines)[number]).start;
+    const good = perfectSinger(chart);
+    const h = harness(chart, (time: number) => (time < turn ? -1 : good(time)));
+    h.advanceTo(turn - 0.1);
+    const early = h.game.pace;
+    h.advanceTo(chart.duration + 1);
+    expect(early).toBe(0);
+    expect(h.game.pace).toBeGreaterThan(early);
+  });
+});
+
+describe('the line bonus', () => {
+  // One scorable line: a 10-beat normal note and a 10-beat golden note, so the
+  // line is worth 10*1 + 10*2 = 30 and the whole bonus rides on this one line.
+  const chart = parseChart([
+    '#TITLE:Bonus', '#BPM:60', '#GAP:0',
+    ': 0 10 0 a ',
+    '* 10 10 5 b ',
+    '- 25',
+    'E',
+  ].join('\n'));
+
+  it('is worth more for the golden note than the normal one', () => {
+    // Counting beats would score both of these 10/20 = 500. Weighing points,
+    // as UltraStar does, the golden half of the line is worth twice as much.
+    const normalOnly = run(chart, () => 0).result();
+    const goldenOnly = run(chart, () => 5).result();
+    expect(normalOnly.lineBonus).toBe(330);
+    expect(goldenOnly.lineBonus).toBe(660);
+  });
+
+  it('is the full 1000 only for a line sung right through', () => {
+    expect(run(chart, perfectSinger(chart)).result().lineBonus).toBe(1_000);
+    expect(run(chart, () => -1).result().lineBonus).toBe(0);
+  });
+});
+
+describe('ratings', () => {
+  it.each([
+    [0, 'Tone Deaf'], [2000, 'Tone Deaf'], [2001, 'Amateur'], [6000, 'Wannabe'],
+    [8000, 'Rising Star'], [9000, 'Hit Artist'], [9800, 'Superstar'], [10_000, 'Ultrastar'],
+  ])('%i is %s', (score, name) => {
+    expect(ratingFor(score)).toBe(name);
+  });
+});
+
+describe('naming the note being sung', () => {
+  it('names the ends and the middle of the detector range', () => {
+    expect(noteName(0)).toBe('C2');     // lowest halftone the worklet looks for
+    expect(noteName(21)).toBe('A3');    // 220 Hz
+    expect(noteName(33)).toBe('A4');    // 440 Hz, the worklet's anchor
+    expect(noteName(48)).toBe('C6');    // highest
+  });
+
+  it('agrees with the frequency the detector actually matched', () => {
+    // The worklet picks halftone i by its period for 440 * 2^((i-33)/12).
+    // Converting the name back to a pitch must land on that same frequency,
+    // or the label would be a plausible-looking lie.
+    const semitone = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 } as Record<string, number>;
+    for (let i = 0; i <= 48; i++) {
+      const name = noteName(i);
+      const letter = name[0] as string;
+      const sharp = name.includes('\u266f');
+      const octave = Number(name.slice(sharp ? 2 : 1));
+      const midi = (octave + 1) * 12 + (semitone[letter] as number) + (sharp ? 1 : 0);
+      const fromName = 440 * 2 ** ((midi - 69) / 12);
+      const fromDetector = 440 * 2 ** ((i - 33) / 12);
+      expect(fromName).toBeCloseTo(fromDetector, 6);
+    }
+  });
+});

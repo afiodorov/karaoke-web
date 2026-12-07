@@ -1,0 +1,229 @@
+# Sing — a browser karaoke player for an UltraStar song library
+
+Plays the UltraStar `.txt` charts in `~/songs` in a browser, listens through the
+microphone, and scores the singing the way UltraStar Deluxe does. No install for
+whoever is singing: they open a URL.
+
+Nothing here ever writes to the song library. It is read only.
+
+## Run it
+
+    npm install
+    npm run dev          # http://localhost:8765
+    SONGS=/other/path npm run dev
+
+`localhost` counts as a secure context, so the microphone works without
+certificates. Anywhere else needs HTTPS.
+
+| command | what it does |
+|---|---|
+| `npm run dev` | rebuild the manifest, start Vite |
+| `npm run build` | manifest + `tsc --noEmit` + bundle into `dist/` |
+| `npm run preview` | serve the built `dist/`, songs included |
+| `npm test` | Vitest: parser, scoring, and every chart in the library |
+| `npm run check` | types only |
+| `npm run songs` | regenerate `public/songs.json` after adding songs |
+
+Vite serves the song library at `/songs/` through a plugin in `vite.config.ts`,
+with HTTP Range support — without 206 replies, media cannot seek.
+
+## Tests
+
+`tests/scoring.test.ts` drives the real `Game` with a fake microphone: a perfect
+singer must score exactly 10000, silence exactly 0, and each difficulty must
+accept or reject the right pitch error. It needs no browser because
+**`Game.update()` touches no DOM** — only `draw()` does. Keep that seam intact.
+
+`tests/library.test.ts` parses every chart in `~/songs` and asserts the engine
+could play it. It skips itself when there is no library.
+
+## How the scoring works
+
+Ported from UltraStar Deluxe (`src/base/UNote.pas`, `src/base/URecord.pas`):
+
+| | |
+|---|---|
+| Maximum score | 10000, of which 1000 is the line bonus |
+| Per hit beat | `(9000 / scoreValue) * factor` |
+| Note factors | normal 1, golden 2, freestyle 0 |
+| Pitch tolerance | `2 - difficulty` semitones (easy 2, medium 1, hard 0) |
+| Octave | the sung pitch class is folded into the target note's octave first |
+| Line bonus | each line's share, in proportion to the *points* earned on it |
+| Timing | `t = GAP/1000 + beat * 60 / (BPM * 4)` |
+| Detection beat | half a beat behind the lyric beat (UltraStar's `MidBeatD`) |
+| Pitch detection | CAMDF over 49 half-tones from C2, 4096-sample window |
+
+Ratings match the game's: Tone Deaf, Amateur, Wannabe, Rising Star, Hit Artist,
+Superstar, Ultrastar.
+
+## What you see while singing
+
+- **Grey bars** are the notes; gold ones are golden notes, worth double.
+- **A blue line** is your own pitch, sampled every frame and drawn continuously
+  so you can see where you are even between notes and when far off the melody.
+  It breaks rather than joining across silence, or across an octave leap in the
+  melody, which would otherwise draw a vertical slide you never sang.
+- **Green and red blocks** are the scored beats: green hit, red missed.
+- **A marker on the right edge** names the note you are singing right now —
+  `A3`, `G♯2` — and sits at that pitch on the staff, so you can see how far
+  you are from the notes. It is there whether or not the song wants you to
+  sing.
+- **While nothing is being sung** — the intro, an instrumental break, the
+  run-up to a line — the staff shows the last 6 seconds of your voice as a free
+  contour. Hum around and you can find the key before the line starts, or just
+  use the long gaps to warm up. The upcoming line's notes stay on screen at
+  their real pitches to aim at.
+- Nothing is drawn when no pitch is detected at all. If the blue line is
+  missing while you sing, the microphone is not reaching the app — check that
+  practice mode is off, then lower the noise gate.
+
+A line keeps the staff until it has actually finished, plus the microphone
+delay, so your own line never disappears mid-phrase.
+
+## Keys while singing
+
+| key | what it does |
+|---|---|
+| &rarr; | skip an instrumental stretch — the intro, or a gap between verses. It never jumps over singing, so it cannot cost points |
+| &larr; | back to the start of the line just sung; press again to keep stepping back, and from the first line back to the top |
+| &lt; / &gt; | jump a minute back or forward (`,` and `.` do the same, without Shift) |
+| Space | pause and resume |
+| S | open Settings without stopping the song — changing microphone takes effect at once |
+| F | full screen on or off (works on the song list too) |
+| Esc | stop singing and show the score so far; again to the song list |
+
+Rewinding rolls the score back to where it stood before that line, so a line
+sung twice is not paid for twice.
+
+## Fixing a song whose words are out of time
+
+Some charts are written against a different cut of the track, so the lyrics run
+early or late. Tick **Chart tuning keys** in Settings, then while the song plays:
+
+| key | what it does |
+|---|---|
+| **T** | tap it the instant you hear the first word of the line on screen; the gap moves so that word lands exactly there |
+| **[** / **]** | nudge the words 10 ms earlier or later — hold Shift for 100 ms |
+| **\\** | throw the correction away and go back to the chart as written |
+
+The badge in the corner shows the current correction. Retuning resets the
+score for that run, because the beats already judged were judged against the
+old alignment.
+
+The tap aligns to the **line on screen**, not to the nearest note. Syllables in
+a quick song are only a few hundred milliseconds apart, so nearest-note snaps
+to the wrong syllable exactly when the chart is far enough out to need fixing.
+
+Corrections are saved per song in `localStorage`, and — when a dev or preview
+server is running — written through to `song-overrides.json` in the project.
+`scripts/scan_songs.py` folds that file into the manifest, so a correction made
+here ships to everyone on the next deploy instead of living in one browser. The
+song library itself is never written to.
+
+If the words start in time and drift further out as the song goes on, the BPM
+is wrong, not the gap, and no amount of tuning will fix it.
+
+## Full screen
+
+The music video is **letterboxed**, never cropped or stretched: a clip whose
+shape does not match the screen gets black bars rather than losing its edges.
+Still cover art still fills the frame, where that is the point.
+
+The canvas backing store follows **both** dimensions of the element. Checking
+only the width looked fine until full screen on a laptop, which keeps the width
+(the window is already screen-wide) and only grows the height — so the bitmap
+stayed at its old height and the browser stretched it to fit.
+
+## How the rating works
+
+The score counts up to 10000 over a whole song, but the **rating** beside it is
+judged against what has actually been sung so far: points earned over points on
+offer up to this moment, expressed in full-song terms. Sing the first verse
+flawlessly and it says Ultrastar straight away, rather than calling you Tone
+Deaf until the last chorus because only 2000 of 10000 points exist yet.
+
+At the end the two coincide — everything has been on offer, so the final rating
+is exactly what it has always been. No rating is shown until a few hundred
+points have been available, since there is nothing to judge before that.
+
+## Microphone
+
+The app asks the browser for whatever the operating system currently calls the
+default input, and names it while the song is paused.
+
+Asking with no device at all does **not** do that. Chrome remembers an input
+per site and keeps handing that one over, so plugging in a USB microphone and
+selecting it in macOS Sound settings changes nothing — it stays on the built-in
+one. Chrome exposes a pseudo-device with the id `default` that does follow the
+system, and only an `exact` constraint overrides its remembered choice;
+`ideal` loses to it. Browsers without that pseudo-device reject `exact`, so the
+request falls back to an unconstrained one there.
+
+To use something other than the system default, press **S** and pick it. The
+change applies at once, mid-song, without restarting the track.
+
+## Settings worth knowing
+
+- **Microphone delay** — the mic hears the singer later than the speakers play
+  the track. Raise it if hits register late. 40–80 ms is usual.
+- **Cancel the backing track** — browser echo cancellation. Leave it **on** for
+  a laptop's built-in microphone, or the detector scores the recording instead
+  of the singer. Turn it **off** with a separate USB microphone.
+- **Noise gate** — raise it in a loud room, lower it for a quiet singer.
+- **Practice mode** — no microphone, no scoring.
+
+## Deploying
+
+    ./scripts/deploy.sh              # dry run, audio + artwork only (~700 MB)
+    ./scripts/deploy.sh --go
+    ./scripts/deploy.sh --go --video # with the music videos (~7.3 GB)
+
+Serve it over HTTPS — the microphone will not work otherwise. See
+`Caddyfile.example`; Caddy obtains the certificate itself. Put it behind a
+password and keep it off search engines.
+
+The `.mp4` files in the library have **no audio stream**: the video plays muted
+against the `.mp3`, which is what UltraStar does too.
+
+## Layout
+
+    index.html                  Vite entry
+    vite.config.ts              build config + the /songs/ dev middleware
+    src/types.ts                shared types; SongEntry is the contract with the scanner
+    src/parser.ts               UltraStar .txt chart parser
+    src/pitch-processor.ts      AudioWorklet pitch detector (CAMDF)
+    src/mic.ts                  getUserMedia + worklet plumbing
+    src/game.ts                 clock, scoring, canvas rendering
+    src/main.ts                 song browser, settings, screens
+    scripts/scan_songs.py       library -> public/songs.json (read only)
+    scripts/deploy.sh           build + rsync to the server
+    tests/                      Vitest
+
+### Two things to know before editing
+
+- **`src/pitch-processor.ts` is loaded by URL into the audio thread**, via
+  `?worker&url` in `src/mic.ts`, and is bundled as its own self-contained
+  chunk. Keep its globals declared locally and give it no *runtime* imports;
+  `import type` is erased by `verbatimModuleSyntax` and is safe (it is how
+  `PitchMessage` reaches it). The messages it posts are typed, so a renamed
+  field fails the build rather than silently stopping the scoring.
+- **`SongEntry` in `src/types.ts` mirrors `scan_songs.py`'s output.** Change
+  either and you must change both, and bump `MANIFEST_VERSION` in both — the app
+  refuses to start on a mismatch instead of failing later on a missing field.
+
+## Not done yet
+
+- Duets: the one duet chart in the library is sung as the P1 part only.
+- Rap notes (`R`/`G`) are scored like normal notes rather than ignoring pitch.
+- One singer at a time; no profiles or high-score table.
+- The CAMDF loop is only testable in a browser; extracting it into a pure
+  function would let Vitest cover it.
+- The `/songs/` dev middleware follows symlinks out of the library, does not
+  destroy its read stream when a client aborts, and 500s on a malformed
+  percent-escape. Dev and preview only — production is Caddy serving static
+  files — so these are deliberately left.
+- An empty `#END:` header is treated as `END = 0` by the parser (the song would
+  finish instantly) while the scanner treats it as absent. No chart in the
+  library has one, but a hand-edited USDB chart could.
+- Settings read from localStorage are not validated; a `difficulty` outside
+  0..2 would make every song score zero.

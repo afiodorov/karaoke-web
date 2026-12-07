@@ -1,0 +1,4 @@
+node_modules/
+dist/
+public/songs.json
+.DS_Store

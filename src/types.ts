@@ -1,0 +1,164 @@
+/**
+ * Shared types. SongEntry and MANIFEST_VERSION are the contract with
+ * scripts/scan_songs.py — change one and you must change the other.
+ */
+
+export const MANIFEST_VERSION = 1;
+
+/** One row of public/songs.json, produced by scan_songs.py. */
+export interface SongEntry {
+  id: string;
+  txt: string;
+  title: string;
+  artist: string;
+  language: string;
+  genre: string;
+  year: string;
+  edition: string;
+  audio: string;
+  video: string | null;
+  cover: string | null;
+  background: string | null;
+  bpm: number;
+  gap: number;
+  /** Milliseconds of correction shipped with the library, from song-overrides.json. */
+  gapOffset?: number;
+  start: number;
+  end: number | null;
+  videoGap: number;
+  duration: number;
+  noteCount: number;
+  goldenCount: number;
+  scoreValue: number;
+  minTone: number;
+  maxTone: number;
+  players: number;
+}
+
+export interface Manifest {
+  version: number;
+  songs: SongEntry[];
+}
+
+/** The note kinds an UltraStar chart line can start with. */
+export type NoteType = ':' | '*' | 'F' | 'R' | 'G';
+
+export interface Note {
+  /** Start of the note, in beats from the song's zero. */
+  beat: number;
+  /** Length of the note, in beats. */
+  duration: number;
+  /** Semitone, absolute on the chart's own grid; 0 is a C. */
+  tone: number;
+  /** The syllable. Trailing spaces are meaningful: they separate words. */
+  text: string;
+  type: NoteType;
+  /** Score weight: normal 1, golden 2, freestyle 0. */
+  factor: number;
+}
+
+export interface ChartLine {
+  notes: Note[];
+  startBeat: number;
+  endBeat: number;
+  /** Seconds. */
+  start: number;
+  /** Seconds. */
+  end: number;
+  /** Sum of duration × factor over this line's notes, as USDX's Line.ScoreValue. */
+  scoreValue: number;
+}
+
+export interface Chart {
+  headers: Record<string, string>;
+  lines: ChartLine[];
+  bpm: number;
+  /** Seconds per beat, already including UltraStar's ×4 on the header BPM. */
+  beatDuration: number;
+  /** Seconds, including any tuning offset applied on top of the header. */
+  gap: number;
+  /** Milliseconds added to the chart's own GAP header to align it. */
+  gapOffset: number;
+  /** Sum of duration × factor over every note; the scoring denominator. */
+  scoreValue: number;
+  noteCount: number;
+  players: number;
+  minTone: number;
+  maxTone: number;
+  start: number;
+  end: number | null;
+  videoGap: number;
+  duration: number;
+  timeOf(beat: number): number;
+  beatOf(time: number): number;
+}
+
+export type Difficulty = 0 | 1 | 2;
+
+export interface Settings {
+  deviceId: string;
+  /** 0 easy (±2 semitones), 1 medium (±1), 2 hard (exact). */
+  difficulty: Difficulty;
+  /** Milliseconds the microphone lags the speakers. */
+  micDelay: number;
+  /** Peak amplitude below which a window counts as silence. */
+  threshold: number;
+  echoCancellation: boolean;
+  showVideo: boolean;
+  practice: boolean;
+  /** Show the chart-tuning keys while singing. Off, so nobody detunes a song by accident. */
+  tuning: boolean;
+}
+
+/**
+ * Posted from the AudioWorklet to the main thread.
+ *
+ * A union rather than optional fields: when nothing was heard there is no
+ * pitch at all, so there is no sentinel value to misread, and reading `tone`
+ * without checking `valid` does not compile.
+ */
+export type PitchMessage =
+  | {
+    valid: false;
+    /** Peak amplitude of the window, 0..1. */
+    volume: number;
+  }
+  | {
+    valid: true;
+    volume: number;
+    /** 0..48, 0 = C2. Not used yet; `tone` is derived from it. */
+    toneAbs: number;
+    /** Pitch class 0..11, 0 = C. */
+    tone: number;
+  };
+
+/** What the mic exposes to the game; lets tests supply a fake. */
+export interface PitchSource {
+  /** Pitch class 0..11, or -1 when nothing was heard recently. */
+  currentTone(maxAgeMs?: number): number;
+  /**
+   * Halftone index 0..48 over C2–C6, or -1. Scoring folds octaves away, but
+   * showing the singer their actual note needs the octave kept.
+   */
+  currentToneAbs?(maxAgeMs?: number): number;
+}
+
+export interface SongResult {
+  total: number;
+  notes: number;
+  golden: number;
+  lineBonus: number;
+  rating: string;
+}
+
+/**
+ * The slice of HTMLMediaElement the game drives. HTMLAudioElement satisfies
+ * it structurally, and tests can supply a plain object.
+ */
+export interface Playback {
+  currentTime: number;
+  readonly paused: boolean;
+  readonly ended: boolean;
+  play(): Promise<void>;
+  pause(): void;
+}

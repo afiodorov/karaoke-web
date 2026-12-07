@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sing</title>
+</head>
+<body>
+
+<section id="browse" class="screen active">
+  <header class="bar">
+    <h1>Sing</h1>
+    <input id="search" type="search" placeholder="Search artist or title…" autocomplete="off">
+    <span id="count" class="count"></span>
+    <button id="open-settings" class="ghost">Settings</button>
+  </header>
+  <p id="notice" class="notice" hidden></p>
+  <div id="grid" class="grid"></div>
+</section>
+
+<section id="sing" class="screen">
+  <video id="video" class="backdrop" muted playsinline preload="auto"></video>
+  <img id="backdrop-image" class="backdrop" alt="">
+  <div class="scrim"></div>
+  <canvas id="stage"></canvas>
+  <div class="sing-head">
+    <button id="quit" class="ghost">&larr; Back</button>
+    <span id="now-playing"></span>
+    <span class="hints">&larr; &rarr; skip &middot; &lt; &gt; a minute &middot; Space pause &middot; S settings &middot; F full screen &middot; Esc finish</span>
+    <span id="mic-state" class="mic-state"></span>
+  </div>
+  <div id="tuning" class="tuning" hidden></div>
+  <audio id="audio" preload="auto"></audio>
+</section>
+
+<section id="result" class="screen">
+  <div class="result-card">
+    <p id="result-song" class="muted"></p>
+    <p id="result-rating" class="rating"></p>
+    <p id="result-total" class="total"></p>
+    <table class="breakdown">
+      <tr><td>Notes</td><td id="result-notes"></td></tr>
+      <tr><td>Golden notes</td><td id="result-golden"></td></tr>
+      <tr><td>Line bonus</td><td id="result-line"></td></tr>
+    </table>
+    <div class="row">
+      <button id="again" class="primary">Sing again</button>
+      <button id="to-list" class="ghost">Pick another song</button>
+    </div>
+  </div>
+</section>
+
+<dialog id="settings">
+  <form method="dialog">
+    <h2>Settings</h2>
+    <label>Microphone
+      <select id="mic-device"></select>
+    </label>
+    <label>Difficulty
+      <select id="difficulty">
+        <option value="0">Easy (±2 semitones)</option>
+        <option value="1" selected>Medium (±1)</option>
+        <option value="2">Hard (exact)</option>
+      </select>
+    </label>
+    <label>Microphone delay: <output id="delay-out"></output>
+      <input id="delay" type="range" min="0" max="300" step="5">
+    </label>
+    <label>Noise gate: <output id="threshold-out"></output>
+      <input id="threshold" type="range" min="0.01" max="0.3" step="0.01">
+    </label>
+    <label class="check">
+      <input id="aec" type="checkbox">
+      Cancel the backing track picked up by the mic
+      <small>Leave on for a laptop's built-in microphone. Turn off when using a
+      separate USB microphone — it sounds cleaner.</small>
+    </label>
+    <label class="check">
+      <input id="show-video" type="checkbox">
+      Play music videos
+    </label>
+    <label class="check">
+      <input id="practice" type="checkbox">
+      Practice mode (no microphone, no scoring)
+    </label>
+    <label class="check">
+      <input id="tuning-on" type="checkbox">
+      Chart tuning keys (advanced)
+      <small>While singing: <b>T</b> taps the beat you just heard, <b>[</b> and
+      <b>]</b> nudge the words 10 ms earlier or later (hold Shift for 100 ms),
+      <b>\</b> restores the chart. Corrections are saved per song.</small>
+    </label>
+    <menu><button value="close" class="primary">Done</button></menu>
+  </form>
+</dialog>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

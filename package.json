@@ -1,0 +1,20 @@
+{
+  "name": "karaoke-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "songs": "python3 -I scripts/scan_songs.py \"${SONGS:-$HOME/songs}\" public/songs.json",
+    "dev": "npm run songs && vite",
+    "build": "npm run songs && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  }
+}

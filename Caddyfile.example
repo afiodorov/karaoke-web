@@ -1,0 +1,25 @@
+# Example server config. Copy to the server as /etc/caddy/Caddyfile.
+# Caddy gets a real Let's Encrypt certificate automatically, which the
+# microphone requires: getUserMedia only works on HTTPS or localhost.
+#
+# Make the password hash with:  caddy hash-password
+sing.fiodorov.es {
+	root * /srv/sing/app
+
+	basic_auth {
+		family $2a$14$REPLACE_WITH_THE_HASH_FROM_caddy_hash-password
+	}
+
+	handle_path /songs/* {
+		root * /srv/sing/songs
+		file_server {
+			precompressed
+		}
+	}
+
+	file_server
+	encode gzip
+
+	header /songs/* Cache-Control "public, max-age=604800"
+	header /*.html Cache-Control "no-cache"
+}

@@ -115,6 +115,13 @@ export class Scorer {
 
   private noteCursor = 0;
   private lastBeat: number;
+  /**
+   * The first beat this singer is answerable for. -Infinity for someone who
+   * was there from the start; for a singer who joined a song already playing,
+   * the beat they joined on — so the song they missed is neither theirs to
+   * lose nor counted against them.
+   */
+  private fromBeat = -Infinity;
   private nextLineToSettle = 0;
   private trail: TrailPoint[] = [];
   /** Continuous pitch, drawn as a line so the singer can see where they are
@@ -214,7 +221,11 @@ export class Scorer {
     let consumed = 0;
     for (const note of this.notes) {
       if (note.factor === 0) continue;
-      const beatsPassed = Math.min(note.duration, this.lastBeat + 1 - note.beat);
+      // Only the part of the note that fell inside this singer's time in the
+      // song: from where they joined, to where the scoring has reached.
+      const from = Math.max(note.beat, this.fromBeat);
+      const until = Math.min(note.beat + note.duration, this.lastBeat + 1);
+      const beatsPassed = until - from;
       if (beatsPassed > 0) consumed += beatsPassed * note.factor;
     }
     const notes = this.chart.scoreValue > 0
@@ -223,7 +234,13 @@ export class Scorer {
 
     let settled = 0;
     for (const line of this.chart.lines) {
-      if (line.scoreValue > 0 && line.endBeat <= this.lastBeat) settled += 1;
+      // A line that had already ended when they joined was never theirs. The
+      // line they joined part way through is: they can earn part of its bonus,
+      // and it is counted whole, which costs a late joiner a few points of
+      // rating on exactly one line.
+      if (line.scoreValue > 0 && line.endBeat <= this.lastBeat && line.endBeat > this.fromBeat) {
+        settled += 1;
+      }
     }
     return notes + (MAX_LINE_BONUS / this.prepared.scorableLines) * settled;
   }
@@ -410,6 +427,19 @@ export class Scorer {
     }
     this.trail = this.trail.filter((point) => point.beat < resumeBeat);
     this.trace = this.trace.filter((point) => point.beat < resumeBeat);
+  }
+
+  /**
+   * Start scoring someone who has joined a song that is already playing.
+   *
+   * They are judged on what is left of the song: the lines already gone settle
+   * earning nothing, and `maxScoreSoFar` stops counting what went past before
+   * they arrived, so their rating is of the part they actually sang rather
+   * than of a song they walked in on.
+   */
+  join(at: number): void {
+    this.resyncTo(at);
+    this.fromBeat = this.lastBeat + 1;
   }
 
   /**

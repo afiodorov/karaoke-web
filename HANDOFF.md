@@ -49,7 +49,7 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   flawless half-song is not "Tone Deaf". At the end it equals the absolute
   rating, and a test pins that.
 
-227 tests, run against the real library. `npm run check` is types + tests.
+239 tests, run against the real library. `npm run check` is types + tests.
 
 ## Next: two players
 
@@ -88,32 +88,51 @@ What is left:
    other singer. `echoCancellation` is tuned for a speaker, not for a second
    voice. Expect crosstalk; the noise gate is still one slider for both, and
    per-player is the first thing to try.
-2. **Drawing.** The staff draws every scorer — a colour per player (player 1
-   keeps the old palette), the hit/miss trail split into a lane each, and one
-   score readout per singer down the right. Two things are still single-player:
-   the live note tab on the right edge is drawn at the same x for everyone, so
-   two of them overlap (put player 2's on the left edge), and singers have no
-   names, so the result columns say "Singer 1" and "Singer 2".
+2. **The live note tab** on the right edge of the staff is drawn at the same x
+   for every singer, so with two of them the tabs overlap. Put player 2's on
+   the left edge.
 
-**Unverified, and the one real risk:** nothing has yet opened *two* microphones
-at once. The settings, the clash warning and the two-column result were checked
-in Chrome, but in practice mode, which opens none. Before trusting any of it,
-plug in two microphones and sing — if Chrome will not hand out two concurrent
-`getUserMedia` streams on different `deviceId`s, each with its own
-`AudioContext`, the shape of `openMic` in `main.ts` has to change.
+**Two microphones at once works.** Chrome hands out concurrent `getUserMedia`
+streams on different `deviceId`s, each with its own `AudioContext` — checked on
+this machine with the Trust USB microphone and the built-in one, both live in
+the same song. That was the open risk; it is closed.
 
-### Turning on the second singer
+### Two singers, as it works now
 
-Settings holds all of it: a **Second singer** checkbox and a second microphone
-picker, which appears only when it is ticked. The pickers warn when both
-singers end up on one physical microphone — same `deviceId`, or the same
-`groupId`, which is how Chrome's `default` pseudo-device gives itself away.
-Two people on one microphone cannot be told apart, so both scores would follow
-whichever voice is louder.
+Everything lives in Settings: a **Second singer** checkbox, a microphone picker
+and a **name** for each. Names default to "Singer 1" and "Singer 2", are capped
+at 16 characters, and are saved per browser like every other setting.
 
-Ticking the box takes effect on the **next song**, and the dialog says so: the
-scorers are built with the `Game`. Changing either *device* does take effect
-immediately, mid-song, as it always has — `applyMicDevice(player)`.
+- **The pickers warn** when both singers would end up on one physical
+  microphone — same `deviceId`, or the same `groupId`, which is how Chrome's
+  `default` pseudo-device gives itself away. Two people on one microphone
+  cannot be told apart: both scores would follow whichever voice is louder.
+- **Names show only when there are two singers**: on the staff beside each
+  score, so the numbers stay exactly where they always were, and on the result
+  columns. A solo singer who has set a name still sees it on the result card.
+- **The paused overlay names them too** — "Mum Trust GXT234 · Dad MacBook Air",
+  each name in that singer's colour. "1:" and "2:" meant nothing to a person
+  holding one of the microphones.
+
+### Joining and leaving mid-song
+
+Ticking or unticking the box during a song takes effect at once; it used to
+wait for the next song. `Game.addSinger` and `Game.removeSinger` do the work,
+and `main.ts`'s `applySingerCount` opens or stops the microphone to match.
+
+- **A joiner is judged on the part they sang.** `Scorer.join` records the beat
+  they arrived on, and `maxScoreSoFar` counts only note beats and lines from
+  there, so somebody who walks in at the last chorus and sings it perfectly
+  rates Ultrastar rather than Tone Deaf. Their *score* is still only what they
+  earned, so they cannot win a song they sang a third of. The one line they
+  joined part way through counts whole against them — a few points of rating,
+  on one line.
+- **A quitter is dropped.** Their scorer goes, so they are not on the staff and
+  not on the result screen. The song always keeps at least one singer;
+  `removeSinger` refuses the last one.
+- Twelve tests in `tests/scoring.test.ts` ("joining and leaving …") cover this,
+  including that joining disturbs nothing for the singer already there, and
+  that a joiner who arrives during the intro is scored like everybody else.
 
 ## Then: deploying
 

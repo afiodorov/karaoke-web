@@ -137,7 +137,7 @@ dialog h2 { margin: 0 0 18px; font-size: 19px; }
 dialog label { display: block; margin-bottom: 16px; font-size: 14px; color: var(--muted); }
 dialog label.check { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; align-items: start; }
 dialog label.check small { grid-column: 2; display: block; margin-top: 4px; font-size: 12px; opacity: 0.75; }
-dialog select, dialog input[type="range"] {
+dialog select, dialog input[type="range"], dialog input[type="text"] {
   display: block; width: 100%; margin-top: 6px;
   background: var(--panel); color: var(--text);
   border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font: inherit;

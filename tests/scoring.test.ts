@@ -496,6 +496,89 @@ describe.each(SONGS)('two singers in %s', (folder) => {
   });
 });
 
+describe.each(SONGS)('joining and leaving %s mid-song', (folder) => {
+  const chart = loadChart(folder);
+  const line = (i: number) => chart.lines[i] as (typeof chart.lines)[number];
+  const scorerOf = (game: Game, player: number) => game.singers[player] as Scorer;
+  const half = () => line(Math.floor(chart.lines.length / 2)).start;
+
+  /** A singer the test can hand to a game already in progress. */
+  const liveSinger = (h: Harness, singer: Singer) => ({
+    currentTone: () => singer(h.audio.currentTime),
+  });
+
+  it('judges a late joiner on the part they sang, not on the part they missed', () => {
+    const h = harnessFor(chart, [perfectSinger(chart)]);
+    h.advanceTo(half());
+    h.game.addSinger(liveSinger(h, perfectSinger(chart)), 'Dad');
+    h.advanceTo(chart.duration + 0.5);
+    h.game.settleRemainingLines();
+
+    const joiner = scorerOf(h.game, 1);
+    // They cannot have scored what they were not there for...
+    expect(joiner.total).toBeLessThan(MAX_SONG_SCORE / 2 + 1_000);
+    expect(joiner.total).toBeGreaterThan(0);
+    // ...but they sang their half perfectly, and the rating must say so.
+    expect(joiner.pace).toBeGreaterThan(9_800);
+    expect(joiner.result().rating).toBe('Ultrastar');
+  });
+
+  it('still calls a late joiner who says nothing tone deaf', () => {
+    const h = harnessFor(chart, [perfectSinger(chart)]);
+    h.advanceTo(half());
+    h.game.addSinger({ currentTone: () => -1 });
+    h.advanceTo(chart.duration + 0.5);
+    h.game.settleRemainingLines();
+    expect(scorerOf(h.game, 1).pace).toBe(0);
+    expect(scorerOf(h.game, 1).result().rating).toBe('Tone Deaf');
+  });
+
+  it('leaves the singer who was already there untouched', () => {
+    const alone = run(chart, perfectSinger(chart)).result();
+    const h = harnessFor(chart, [perfectSinger(chart)]);
+    h.advanceTo(half());
+    h.game.addSinger(liveSinger(h, offBy(chart, 2)));
+    h.advanceTo(chart.duration + 0.5);
+    h.game.settleRemainingLines();
+    expect(scorerOf(h.game, 0).result()).toEqual(alone);
+  });
+
+  it('takes a quitter off the result entirely', () => {
+    const h = harnessFor(chart, [perfectSinger(chart), () => -1]);
+    h.advanceTo(line(1).end + 0.2);
+    expect(h.game.results()).toHaveLength(2);
+
+    expect(h.game.removeSinger(1)).toBe(true);
+    const kept = h.game.results();
+    expect(kept).toHaveLength(1);
+    expect(h.game.players).toBe(1);
+
+    // The remaining singer carries on as if nobody had been there.
+    h.advanceTo(chart.duration + 0.5);
+    h.game.settleRemainingLines();
+    expect(h.game.result().total).toBe(10_000);
+  });
+
+  it('never removes the last singer', () => {
+    const h = harnessFor(chart, [perfectSinger(chart)]);
+    h.advanceTo(line(1).end + 0.2);
+    expect(h.game.removeSinger(0)).toBe(false);
+    expect(h.game.removeSinger(5)).toBe(false);
+    expect(h.game.players).toBe(1);
+  });
+
+  it('scores a joiner who arrives before the first line like anyone else', () => {
+    // Joining during the intro is not "joining late": there is nothing behind
+    // them, so they must be judged exactly as if they had been there all along.
+    const h = harnessFor(chart, [() => -1]);
+    h.advanceTo(0.5);
+    h.game.addSinger(liveSinger(h, perfectSinger(chart)));
+    h.advanceTo(chart.duration + 0.5);
+    h.game.settleRemainingLines();
+    expect(scorerOf(h.game, 1).total).toBe(10_000);
+  });
+});
+
 describe('the line bonus', () => {
   // One scorable line: a 10-beat normal note and a 10-beat golden note, so the
   // line is worth 10*1 + 10*2 = 30 and the whole bonus rides on this one line.

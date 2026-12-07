@@ -72,17 +72,29 @@
     <label>Microphone
       <select id="mic-device"></select>
     </label>
+    <label>Name
+      <input id="singer-name" type="text" maxlength="16" placeholder="Singer 1"
+             autocomplete="off" spellcheck="false">
+    </label>
     <label class="check">
       <input id="second-singer" type="checkbox">
       Second singer
       <small>A second microphone, scored on its own. Two people on one
       microphone cannot be told apart, so pick a different device below.
-      Takes effect on the next song.</small>
+      Takes effect at once: somebody joining a song already playing is scored
+      from where they join, and somebody leaving takes their score with
+      them.</small>
     </label>
-    <label id="second-mic-row">Second singer's microphone
-      <select id="mic-device-2"></select>
-      <small id="mic-clash" class="warn" hidden></small>
-    </label>
+    <div id="second-mic-row">
+      <label>Second singer's microphone
+        <select id="mic-device-2"></select>
+        <small id="mic-clash" class="warn" hidden></small>
+      </label>
+      <label>Second singer's name
+        <input id="singer-name-2" type="text" maxlength="16" placeholder="Singer 2"
+               autocomplete="off" spellcheck="false">
+      </label>
+    </div>
     <label>Difficulty
       <select id="difficulty">
         <option value="0">Easy (±2 semitones)</option>

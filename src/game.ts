@@ -92,6 +92,10 @@ export interface GameOptions {
    *  Empty means one unheard singer, so there is always something to score. */
   mics: (PitchSource | null)[];
   settings: Pick<Settings, 'micDelay' | 'difficulty'>;
+  /** What to call each singer on the staff. Only shown when there is more
+   *  than one of them: with one singer there is nobody to tell them apart
+   *  from, and the screen stays as it was. */
+  names?: string[];
   onFinish: (results: SongResult[]) => void;
   /** Override the catch-up bound. Exists so tests can disable it. */
   maxCatchupBeats?: number;
@@ -104,10 +108,12 @@ export class Game {
   private readonly audio: Playback;
   private readonly video: HTMLVideoElement | null;
   private readonly settings: Pick<Settings, 'micDelay' | 'difficulty'>;
+  private readonly names: string[];
   private readonly onFinish: (results: SongResult[]) => void;
 
   /** One per singer, never empty: `scorers[0]` is always there. */
   private readonly scorers: [Scorer, ...Scorer[]];
+  private readonly maxCatchupBeats: number | undefined;
   private readonly syllableCache = new Map<number, Syllable[]>();
 
   private running = false;
@@ -120,16 +126,24 @@ export class Game {
     this.audio = options.audio;
     this.video = options.video;
     this.settings = options.settings;
+    this.names = [...options.names ?? []];
     this.onFinish = options.onFinish;
 
+    this.maxCatchupBeats = options.maxCatchupBeats;
     const mics = options.mics.length > 0 ? options.mics : [null];
-    const make = (mic: PitchSource | null): Scorer => new Scorer({
+    this.scorers = [
+      this.makeScorer(mics[0] ?? null),
+      ...mics.slice(1).map((mic) => this.makeScorer(mic)),
+    ];
+  }
+
+  private makeScorer(mic: PitchSource | null): Scorer {
+    return new Scorer({
       prepared: this.prepared,
       mic,
-      settings: options.settings,
-      ...(options.maxCatchupBeats === undefined ? {} : { maxCatchupBeats: options.maxCatchupBeats }),
+      settings: this.settings,
+      ...(this.maxCatchupBeats === undefined ? {} : { maxCatchupBeats: this.maxCatchupBeats }),
     });
-    this.scorers = [make(mics[0] ?? null), ...mics.slice(1).map((mic) => make(mic))];
   }
 
   private get chart(): Chart {
@@ -259,6 +273,37 @@ export class Game {
   /** Swap one singer's microphone without interrupting the song. */
   setMic(mic: PitchSource | null, player = 0): void {
     this.scorers[player]?.setMic(mic);
+  }
+
+  /** Rename a singer mid-song, so Settings takes effect while they watch. */
+  setName(player: number, name: string): void {
+    this.names[player] = name;
+  }
+
+  /**
+   * Let somebody join a song that is already playing. They are scored from
+   * here on — see `Scorer.join` — and appear on the staff and in the results
+   * from the next frame. Returns which player they became.
+   */
+  addSinger(mic: PitchSource | null, name = ''): number {
+    const scorer = this.makeScorer(mic);
+    scorer.join(this.audio.currentTime);
+    const player = this.scorers.push(scorer) - 1;
+    this.names[player] = name;
+    return player;
+  }
+
+  /**
+   * Drop a singer who has left. Their score leaves with them: they are not on
+   * the staff, and not on the result screen either. The song always keeps at
+   * least one singer, so the last one cannot be removed.
+   */
+  removeSinger(player: number): boolean {
+    if (this.scorers.length <= 1) return false;
+    if (player < 0 || player >= this.scorers.length) return false;
+    this.scorers.splice(player, 1);
+    this.names.splice(player, 1);
+    return true;
   }
 
   /** Jump a fixed distance through the song, for finding a spot quickly. */
@@ -685,12 +730,26 @@ export class Game {
 
     // One readout per singer, stacked. With one singer this is exactly where
     // the single score has always been.
+    const named = this.scorers.length > 1;
     this.scorers.forEach((scorer, player) => {
       const top = h * (0.1 + player * 0.115);
       const fresh = performance.now() - scorer.lastHitAt < 160;
+      const score = String(scorer.total);
       ctx.font = `800 ${Math.round(h * 0.075)}px system-ui, -apple-system, sans-serif`;
       ctx.fillStyle = fresh ? coloursFor(player).hit : '#ffffff';
-      ctx.fillText(String(scorer.total), right, top);
+      ctx.fillText(score, right, top);
+
+      // Who the number belongs to, beside it rather than above: it keeps every
+      // score exactly where it has always been, and with one singer there is
+      // no name at all.
+      const name = named ? (this.names[player] ?? '').trim() : '';
+      if (name) {
+        const scoreWidth = ctx.measureText(score).width;
+        ctx.font = `600 ${Math.round(h * 0.032)}px system-ui, -apple-system, sans-serif`;
+        ctx.fillStyle = coloursFor(player).label;
+        ctx.fillText(name, right - scoreWidth - h * 0.018, top);
+      }
+
       ctx.font = `500 ${Math.round(h * 0.026)}px system-ui, -apple-system, sans-serif`;
       ctx.fillStyle = 'rgba(255,255,255,0.6)';
       // Nothing to judge yet: a label before the first notes is just noise.

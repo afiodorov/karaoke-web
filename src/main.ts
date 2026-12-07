@@ -9,7 +9,8 @@ const SETTINGS_KEY = 'sing.settings.v1';
 const GAPS_KEY = 'sing.gaps.v1';
 
 const DEFAULTS: Settings = {
-  deviceId: '', secondSinger: false, secondDeviceId: '',
+  deviceId: '', singerName: '', secondSinger: false, secondDeviceId: '',
+  secondSingerName: '',
   difficulty: 1, micDelay: 60, threshold: 0.05,
   echoCancellation: true, showVideo: true, practice: false, tuning: false,
 };
@@ -71,6 +72,8 @@ function showScreen(name: string): void {
   }
 }
 
+const PRACTICE_NOTICE = 'Practice mode — not scoring';
+
 /** How many people this browser is set up to score. */
 function singerCount(): number {
   return settings.secondSinger ? 2 : 1;
@@ -78,6 +81,16 @@ function singerCount(): number {
 
 function deviceIdFor(player: number): string {
   return player === 0 ? settings.deviceId : settings.secondDeviceId;
+}
+
+/** The name this singer has been given, if any. */
+function chosenName(player: number): string {
+  return (player === 0 ? settings.singerName : settings.secondSingerName).trim();
+}
+
+/** What to call a singer on screen: their name, or which singer they are. */
+function singerName(player: number): string {
+  return chosenName(player) || `Singer ${player + 1}`;
 }
 
 /** Open one singer's microphone, or come back with why not. */
@@ -302,7 +315,7 @@ async function startSong(song: SongEntry): Promise<void> {
     // Still one scorer per singer, so the staff and the lyrics behave the same
     // as they will when the microphones are back.
     micAttempts = Array.from({ length: singerCount() }, () => ({ mic: null, problem: null }));
-    showMicState('Practice mode — not scoring');
+    showMicState(PRACTICE_NOTICE);
   } else {
     // One at a time: two getUserMedia calls in flight at once makes Chrome's
     // permission prompts race, and a failure has to be attributed to the
@@ -336,6 +349,7 @@ async function startSong(song: SongEntry): Promise<void> {
     audio,
     video: useVideo ? video : null,
     mics: micAttempts.map((attempt) => attempt.mic),
+    names: micAttempts.map((_, player) => singerName(player)),
     settings,
     onFinish: showResult,
   });
@@ -378,11 +392,6 @@ function stopSong(): void {
   video.load();
 }
 
-/** What a singer is called on screen until they can be given a name. */
-function singerName(player: number): string {
-  return `Singer ${player + 1}`;
-}
-
 const number = (value: number): string => value.toLocaleString('en-US');
 
 function showResult(results: SongResult[], stoppedEarly = false): void {
@@ -397,9 +406,10 @@ function showResult(results: SongResult[], stoppedEarly = false): void {
   }
 
   const second = results[1];
-  // With one singer the card is exactly what it always was: no name above the
-  // rating, no second column, no winner.
-  element('result-who').hidden = second === undefined;
+  // With one singer and no name chosen, the card is exactly what it always
+  // was: nothing above the rating, no second column, no winner. A singer who
+  // has given a name still gets to see it.
+  element('result-who').hidden = second === undefined && chosenName(0) === '';
   element('result-player-2').hidden = second === undefined;
   fillResultColumn(0, first);
   if (second) fillResultColumn(1, second);
@@ -465,21 +475,38 @@ function updateMicVisibility(): void {
  * it kept using the built-in one however the system default was set — and with
  * two singers it also hid which of them was not being heard.
  */
-function micStateText(): { text: string; ok: boolean } {
-  const ok = micAttempts.every((attempt) => attempt.problem === null);
-  if (micAttempts.length <= 1) {
-    const only = micAttempts[0];
-    if (!only || only.problem !== null) {
-      return { text: `No microphone (${only?.problem ?? 'unknown error'}) — not scoring`, ok: false };
-    }
-    const name = only.mic ? deviceName(only.mic.label) : '';
-    return { text: name ? `Mic: ${name}` : 'Microphone live', ok: true };
+function micDescription(attempt: MicAttempt): string {
+  if (attempt.problem !== null) return `none (${attempt.problem})`;
+  return (attempt.mic ? deviceName(attempt.mic.label) : '') || 'live';
+}
+
+/** One singer: "Mic: Trust GXT234", the wording this has always used. */
+function showOneMicState(micState: HTMLElement): boolean {
+  const only = micAttempts[0];
+  if (!only || only.problem !== null) {
+    micState.textContent = `No microphone (${only?.problem ?? 'unknown error'}) — not scoring`;
+    return false;
   }
-  const parts = micAttempts.map((attempt, player) => {
-    if (attempt.problem !== null) return `${player + 1}: none (${attempt.problem})`;
-    return `${player + 1}: ${(attempt.mic ? deviceName(attempt.mic.label) : '') || 'live'}`;
+  const name = only.mic ? deviceName(only.mic.label) : '';
+  micState.textContent = name ? `Mic: ${name}` : 'Microphone live';
+  return true;
+}
+
+/**
+ * Two singers: say whose microphone is whose, in their own colours. "1:" and
+ * "2:" meant nothing to anyone holding one of them — the question being asked
+ * while the song is paused is "which of these is mine?".
+ */
+function showManyMicStates(micState: HTMLElement): boolean {
+  micState.textContent = '';
+  micAttempts.forEach((attempt, player) => {
+    if (player > 0) micState.append(document.createTextNode(' · '));
+    const who = document.createElement('b');
+    who.textContent = singerName(player);
+    who.style.color = playerColour(player);
+    micState.append(who, document.createTextNode(` ${micDescription(attempt)}`));
   });
-  return { text: `Mics ${parts.join(' · ')}`, ok };
+  return micAttempts.every((attempt) => attempt.problem === null);
 }
 
 function showMicState(problem?: string): void {
@@ -488,20 +515,52 @@ function showMicState(problem?: string): void {
     micState.textContent = problem;
     micState.className = 'mic-state off';
   } else {
-    const { text, ok } = micStateText();
-    micState.textContent = text;
+    const ok = micAttempts.length <= 1
+      ? showOneMicState(micState)
+      : showManyMicStates(micState);
     micState.className = ok ? 'mic-state live' : 'mic-state off';
   }
   updateMicVisibility();
 }
 
 /**
+ * Bring a song that is already playing in line with the number of singers in
+ * Settings: somebody joining is scored from where they joined, and somebody
+ * leaving takes their score with them — they are not on the result screen.
+ *
+ * Does nothing between songs; the next song starts from Settings anyway.
+ */
+async function applySingerCount(): Promise<void> {
+  if (!game) return;
+  const wanted = singerCount();
+
+  while (micAttempts.length > wanted && micAttempts.length > 1) {
+    const leaving = micAttempts.pop();
+    leaving?.mic?.stop();
+    game.removeSinger(micAttempts.length);
+  }
+
+  while (micAttempts.length < wanted) {
+    const player = micAttempts.length;
+    // Practice mode scores nobody, but a joiner still gets a scorer so the
+    // staff and the result screen look the way they will with a microphone.
+    const attempt = settings.practice ? { mic: null, problem: null } : await openMic(player);
+    if (!game) {                       // the song ended while we were asking
+      attempt.mic?.stop();
+      return;
+    }
+    micAttempts.push(attempt);
+    game.addSinger(attempt.mic, singerName(player));
+  }
+  // Practice mode has its own message, and losing it to a list of microphones
+  // that are not listening would be a lie.
+  if (settings.practice) showMicState(PRACTICE_NOTICE);
+  else showMicState();
+}
+
+/**
  * Switch one singer's microphone while a song is playing, so the pickers in
  * Settings are usable in the moment rather than only before the next song.
- *
- * Whether there *is* a second singer cannot change mid-song: the scorers are
- * built with the game. That checkbox takes effect on the next song, and the
- * dialog says so.
  */
 async function applyMicDevice(player: number): Promise<void> {
   if (!game || settings.practice) return;
@@ -620,6 +679,8 @@ async function fillDevices(): Promise<void> {
 
 function bindSettings(): void {
   const secondSinger = element<HTMLInputElement>('second-singer');
+  const singerNameInput = element<HTMLInputElement>('singer-name');
+  const secondNameInput = element<HTMLInputElement>('singer-name-2');
   const difficulty = element<HTMLSelectElement>('difficulty');
   const delay = element<HTMLInputElement>('delay');
   const threshold = element<HTMLInputElement>('threshold');
@@ -629,6 +690,8 @@ function bindSettings(): void {
   const tuning = element<HTMLInputElement>('tuning-on');
 
   secondSinger.checked = settings.secondSinger;
+  singerNameInput.value = settings.singerName;
+  secondNameInput.value = settings.secondSingerName;
   difficulty.value = String(settings.difficulty);
   delay.value = String(settings.micDelay);
   element('delay-out').textContent = `${settings.micDelay} ms`;
@@ -661,11 +724,23 @@ function bindSettings(): void {
     showMicClash();
     void applyMicDevice(1);
   });
+  const bindName = (input: HTMLInputElement, player: number): void => {
+    input.addEventListener('input', () => {
+      if (player === 0) settings.singerName = input.value;
+      else settings.secondSingerName = input.value;
+      saveSettings();
+      // Mid-song, so a name typed during a pause shows on the staff at once.
+      game?.setName(player, singerName(player));
+    });
+  };
+  bindName(singerNameInput, 0);
+  bindName(secondNameInput, 1);
   secondSinger.addEventListener('change', () => {
     settings.secondSinger = secondSinger.checked;
     saveSettings();
     element('second-mic-row').hidden = !settings.secondSinger;
     showMicClash();
+    void applySingerCount();          // join or leave the song in progress
   });
   // Plugging a microphone in or pulling it out changes the list.
   navigator.mediaDevices?.addEventListener?.('devicechange', () => {

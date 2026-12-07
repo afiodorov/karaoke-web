@@ -18,13 +18,86 @@ html, body {
 
 /* ---------- song browser ---------- */
 #browse { overflow-y: auto; }
-.bar {
+/* The search box, the language chips and the hint stay put while the list
+   scrolls under them. One sticky block rather than two, so the chips cannot
+   slide out from under the bar. */
+.top {
   position: sticky; top: 0; z-index: 2;
-  display: flex; gap: 14px; align-items: center;
-  padding: 18px 26px;
-  background: rgba(11, 13, 26, 0.92);
+  background: rgba(11, 13, 26, 0.9);
   backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--line);
+}
+.bar {
+  display: flex; gap: 14px; align-items: center;
+  padding: 18px 26px 0;
+}
+.filters {
+  display: flex; gap: 10px; align-items: center;
+  padding: 12px 26px 14px;
+}
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip {
+  padding: 5px 12px; border-radius: 999px; font-size: 13px;
+  display: inline-flex; align-items: center; gap: 7px;
+  color: var(--muted);
+}
+.chip small { font-variant-numeric: tabular-nums; opacity: 0.6; font-size: 11px; }
+/* The chosen languages: the accent, so which chips are on is readable at a
+   glance from across the room. */
+.chip.on {
+  background: var(--accent); color: #2a1f00;
+  border-color: transparent; font-weight: 620;
+}
+.chip.on small { opacity: 0.65; }
+.filter-hint { margin-left: auto; color: var(--muted); font-size: 12px; opacity: 0.6; }
+
+/* The preselected song, playing behind the list. */
+.preview-stage {
+  position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  opacity: 0; transition: opacity 0.45s ease;
+}
+.preview-stage.on { opacity: 1; }
+.preview-stage > video, .preview-stage > img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; display: none;
+}
+.preview-stage > .showing { display: block; }
+/* Enough of a scrim to keep the chips and the hint legible, and no more —
+   the point of the video is that it can be seen. */
+.preview-stage::after {
+  content: ''; position: absolute; inset: 0;
+  background: linear-gradient(rgba(11, 13, 26, 0.42), rgba(11, 13, 26, 0.66));
+  transition: background 0.7s ease;
+}
+#notice, .grid { position: relative; z-index: 1; }
+
+.preview-bar {
+  position: fixed; z-index: 3;
+  left: 50%; bottom: 20px; transform: translateX(-50%);
+  display: flex; gap: 12px; align-items: center; max-width: calc(100% - 40px);
+  padding: 9px 18px; border-radius: 999px;
+  background: rgba(11, 13, 26, 0.88);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(10px);
+  font-size: 13.5px;
+}
+.preview-bar[hidden] { display: none; }
+.preview-song { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.preview-hint { color: var(--muted); font-size: 12px; white-space: nowrap; }
+/* Three bars that bounce while the preview plays, so it is obvious where the
+   music is coming from. */
+.bars { display: flex; gap: 2.5px; align-items: flex-end; height: 13px; }
+.bars i {
+  width: 3px; background: var(--accent); border-radius: 2px;
+  animation: bounce 0.9s ease-in-out infinite;
+}
+.bars i:nth-child(2) { animation-delay: 0.3s; }
+.bars i:nth-child(3) { animation-delay: 0.6s; }
+@keyframes bounce { 0%, 100% { height: 4px; } 50% { height: 13px; } }
+/* Hushed: the bars hold still rather than lying about what is playing. */
+.preview-bar.hushed .bars i { animation-play-state: paused; height: 4px; }
+@media (prefers-reduced-motion: reduce) {
+  .bars i { animation: none; height: 8px; }
 }
 .bar h1 { font-size: 20px; margin: 0; letter-spacing: 0.02em; }
 #search {
@@ -51,16 +124,59 @@ button:hover { filter: brightness(1.15); }
   font-size: 14px;
 }
 
+/* Generous gutters and gaps. They are not only air: the preview plays behind
+   this grid, and the song it is playing is only visible in the space the
+   covers leave it. */
 .grid {
-  display: grid; gap: 18px; padding: 22px 26px 60px;
+  display: grid; gap: 30px; padding: 30px 60px 110px;
   grid-template-columns: repeat(auto-fill, minmax(186px, 1fr));
+  max-width: 1640px; margin: 0 auto;
+}
+@media (max-width: 760px) {
+  .grid { gap: 16px; padding: 20px 18px 96px; }
 }
 .card {
   border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
-  background: var(--panel); cursor: pointer; text-align: left; padding: 0;
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  /* Nearly opaque, rather than the translucent panel: over a music video a
+     translucent card leaves the title unreadable. On the plain background it
+     looks the same as it always did. */
+  background: rgba(14, 17, 36, 0.86);
+  cursor: pointer; text-align: left; padding: 0;
+  transition: transform 0.12s ease, box-shadow 0.12s ease, opacity 0.3s ease;
+  /* Room for the sticky search bar above and the preview bar below, so a card
+     the arrow keys scroll to does not land underneath either of them. */
+  scroll-margin: 134px 0 104px;
 }
 .card:hover { transform: translateY(-3px); box-shadow: 0 12px 30px rgba(0,0,0,0.45); }
+
+/* Resting on a song: the rest of the list steps back, leaving the song on deck
+   and the video playing behind it. Opacity rather than display, so nothing
+   moves — the grid is exactly where it was when the next arrow key brings it
+   back. */
+#browse.resting .card {
+  opacity: 0.16;
+  transition: opacity 0.7s ease, transform 0.25s ease, box-shadow 0.25s ease;
+}
+#browse.resting .card:hover { opacity: 0.8; }
+#browse.resting .card.selected {
+  opacity: 1;
+  transform: translateY(-4px) scale(1.04);
+}
+/* Less scrim too: with the covers out of the way there is nothing left to
+   keep legible over the video but the bars, which carry their own. */
+#browse.resting .preview-stage::after {
+  background: linear-gradient(rgba(11, 13, 26, 0.2), rgba(11, 13, 26, 0.42));
+}
+#browse.resting .filter-hint { opacity: 0.3; }
+/* The preselected card. The browser's own focus ring is turned off because
+   this is the same thing, said louder: it is what the arrow keys are moving,
+   and it has to be findable in a grid of 200 covers. */
+.card:focus { outline: none; }
+.card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent), 0 14px 34px rgba(0, 0, 0, 0.5);
+  transform: translateY(-3px);
+}
 .card img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; background: #171a2e; }
 .card .meta { padding: 10px 12px 13px; }
 .card .title { font-weight: 620; font-size: 14.5px; line-height: 1.25; }

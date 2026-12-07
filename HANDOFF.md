@@ -13,7 +13,7 @@ songs.
 | `src/parser.ts` | `.txt` chart → `Chart`; the one place GAP and BPM become seconds |
 | `src/mic.ts` | getUserMedia + AudioWorklet plumbing |
 | `src/pitch-processor.ts` | CAMDF pitch detection, runs in the worklet |
-| `src/main.ts` | screens, settings, key bindings, song startup |
+| `src/main.ts` | screens, settings, key bindings, song startup, the song list and its previews |
 | `scripts/scan_songs.py` | library → `public/songs.json` (generated; gitignored) |
 | `scripts/check_timing.py` | finds mistimed charts across the whole library |
 | `scripts/fix_gap.py` | rewrites a chart's `#GAP` line, byte for byte |
@@ -47,6 +47,21 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   `deviceId: {exact: 'default'}` overrides its remembered per-site choice;
   `ideal` loses. Browsers without that pseudo-device reject `exact`, hence the
   fallback in `Mic.systemDefault`.
+- **The preview and the song must never play at once.** The song list plays
+  the preselected song behind itself, on its own `#preview-audio` and
+  `#preview-video`. `stopPreview()` is called from `showScreen` (anything but
+  the list), from the top of `startSong` — before any microphone opens, or the
+  preview is heard, scored and echo-cancelled against — and from
+  `openSettings`. It also has to `load()` after clearing `src`, or the video of
+  a song nobody chose downloads all evening.
+- **`select()` focuses the card it marks, and the card's `focus` listener calls
+  `select()`.** That is deliberate — tabbing preselects too, so there is never
+  a second, invisible cursor — and it terminates only because the second call
+  sees the id it already has. Keep that early exit.
+- **A card's `focus` listener ignores mouse focus**, via `:focus-visible`.
+  Clicking focuses before it clicks, so without that test the click handler
+  would always find the card already preselected and sing it on the first
+  click, which is exactly what "one click selects, a second sings" is not.
 - **The rating is relative.** Points earned over points on offer *so far*, so a
   flawless half-song is not "Tone Deaf". At the end it equals the absolute
   rating, and a test pins that.

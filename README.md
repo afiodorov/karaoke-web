@@ -41,6 +41,35 @@ accept or reject the right pitch error. It needs no browser because
 `tests/library.test.ts` parses every chart in `~/songs` and asserts the engine
 could play it. It skips itself when there is no library.
 
+## Picking a song
+
+Search by artist, title or language, or tap the **language chips** above the
+list — English, Spanish, Portuguese and whatever else the library holds, with
+the number of songs in each. Several can be on at once, which is what a room
+that sings in two languages wants; **All** clears them. A song tagged
+`Spanish, English` appears under both, and `Russian (romanized)` sits under
+plain Russian.
+
+Then let the arrow keys do the choosing:
+
+| key | what it does |
+|---|---|
+| &larr; &uarr; &rarr; &darr; | move along the covers. Whatever you land on starts playing quietly behind the list — the track from where the singing starts, with its music video if it has one |
+| Enter | sing the song you have landed on |
+| Space | hush the previews, or turn them back on. It sticks, so a quiet hunt stays quiet |
+| Home / End | the first or last song in the list |
+| Esc | put the preview away |
+| &darr; / Enter | from the search box, straight into the list |
+
+The mouse works the same way: **one click preselects** a song and starts it
+playing, **a second click sings it**. One click on a song that is already
+preselected sings it straight away.
+
+The preview waits for the arrows to stop before it loads anything, so holding a
+key down across a row does not start twenty downloads. Rest on a song for a
+moment and the other covers fade out, leaving it and its video on screen; move
+the selection or scroll the list and they come straight back.
+
 ## How the scoring works
 
 Ported from UltraStar Deluxe (`src/base/UNote.pas`, `src/base/URecord.pas`):
@@ -95,6 +124,8 @@ delay, so your own line never disappears mid-phrase.
 | S | open Settings without stopping the song — changing microphone takes effect at once |
 | F | full screen on or off (works on the song list too) |
 | Esc | stop singing and show the score so far; again to the song list |
+
+(On the song list the arrows have their own job — see **Picking a song**.)
 
 Rewinding rolls the score back to where it stood before that line, so a line
 sung twice is not paid for twice.
@@ -202,7 +233,7 @@ against the `.mp3`, which is what UltraStar does too.
     src/mic.ts                  getUserMedia + worklet plumbing
     src/scorer.ts               one singer's scoring; a Game holds one per player
     src/game.ts                 clock, media, canvas rendering
-    src/main.ts                 song browser, settings, screens
+    src/main.ts                 song browser, previews, settings, screens
     scripts/scan_songs.py       library -> public/songs.json (read only)
     scripts/deploy.sh           build + rsync to the server
     tests/                      Vitest

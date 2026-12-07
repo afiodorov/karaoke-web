@@ -80,6 +80,10 @@ function hideNotice(): void {
 }
 
 function showScreen(name: string): void {
+  // Nothing may be playing behind the list once the list is not what is on
+  // screen: the sing screen has its own media, and two tracks at once is the
+  // one thing nobody wants.
+  if (name !== 'browse') stopPreview();
   for (const section of document.querySelectorAll<HTMLElement>('.screen')) {
     section.classList.toggle('active', section.id === name);
   }
@@ -127,50 +131,524 @@ function stopMics(): void {
 
 /* ------------------------------- browser ------------------------------- */
 
-function renderGrid(filter = ''): void {
-  const needle = filter.trim().toLowerCase();
-  const visible = songs.filter((song) => !needle
-    || `${song.artist} ${song.title} ${song.language}`.toLowerCase().includes(needle));
+/** What the search box holds, trimmed and lowercased. */
+let searchTerm = '';
+/** The songs the grid is showing, in the order it shows them. */
+let shown: SongEntry[] = [];
+/** The preselected song's id, or null when nothing is preselected. */
+let selectedId: string | null = null;
+/** Its card, kept so moving the selection does not walk the whole grid. */
+let selectedCard: HTMLElement | null = null;
+
+/**
+ * The languages a song counts as, as the chips spell them: "Russian
+ * (romanized)" and "Russian" are one language, and a song tagged
+ * "Spanish, English" belongs under both chips. The library writes these by
+ * hand, so there is no list to match against — whatever is there, cleaned up.
+ */
+function languagesOf(song: SongEntry): string[] {
+  return song.language
+    .split(',')
+    .map((name) => name.replace(/\(.*?\)/g, '').trim())
+    .filter((name) => name.length > 0);
+}
+
+/** Every language in the library, with how many songs are in it, most first. */
+function languageCounts(): { name: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const song of songs) {
+    for (const name of new Set(languagesOf(song))) {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
+  return [...counts]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+/**
+ * The languages asked for. Empty means every language, which is the default
+ * and what the "All" chip goes back to. More than one is allowed on purpose:
+ * a room that sings in English and Spanish wants both and nothing else.
+ */
+const chosenLanguages = new Set<string>();
+
+function chip(label: string, on: boolean, count: number | null): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.className = on ? 'chip on' : 'chip';
+  button.setAttribute('aria-pressed', String(on));
+  button.textContent = label;
+  if (count !== null) {
+    const badge = document.createElement('small');
+    badge.textContent = String(count);
+    button.append(badge);
+  }
+  return button;
+}
+
+function renderLanguages(): void {
+  const row = element('languages');
+  row.textContent = '';
+  const languages = languageCounts();
+  // One language in the whole library: there is nothing to choose between.
+  if (languages.length < 2) return;
+
+  const all = chip('All', chosenLanguages.size === 0, null);
+  all.addEventListener('click', () => {
+    chosenLanguages.clear();
+    renderLanguages();
+    renderGrid();
+  });
+  row.append(all);
+
+  for (const { name, count } of languages) {
+    const button = chip(name, chosenLanguages.has(name), count);
+    button.addEventListener('click', () => {
+      if (chosenLanguages.has(name)) chosenLanguages.delete(name);
+      else chosenLanguages.add(name);
+      renderLanguages();
+      renderGrid();
+    });
+    row.append(button);
+  }
+}
+
+/**
+ * Did the keyboard put the focus here, rather than the mouse? That is exactly
+ * what `:focus-visible` means. Browsers that have never heard of it throw on
+ * the selector, and for them every focus counts — the old behaviour.
+ */
+function keyboardFocus(card: HTMLElement): boolean {
+  try {
+    return card.matches(':focus-visible');
+  } catch {
+    return true;
+  }
+}
+
+/** Does this song pass the chips and the search box? */
+function wanted(song: SongEntry): boolean {
+  if (chosenLanguages.size > 0
+    && !languagesOf(song).some((name) => chosenLanguages.has(name))) return false;
+  if (!searchTerm) return true;
+  return `${song.artist} ${song.title} ${song.language}`.toLowerCase().includes(searchTerm);
+}
+
+function songCard(song: SongEntry, index: number): HTMLButtonElement {
+  const card = document.createElement('button');
+  card.className = song.id === selectedId ? 'card selected' : 'card';
+  if (song.id === selectedId) selectedCard = card;
+
+  const art = song.cover ?? song.background;
+  const image = document.createElement('img');
+  image.loading = 'lazy';
+  image.alt = '';
+  if (art) image.src = songUrl(song, art);
+
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  const minutes = Math.floor(song.duration / 60);
+  const seconds = String(Math.round(song.duration % 60)).padStart(2, '0');
+  meta.innerHTML = '<div class="title"></div><div class="artist"></div><div class="tags"></div>';
+  (meta.querySelector('.title') as HTMLElement).textContent = song.title;
+  (meta.querySelector('.artist') as HTMLElement).textContent = song.artist;
+  const tags = meta.querySelector('.tags') as HTMLElement;
+  const length = document.createElement('span');
+  length.textContent = `${minutes}:${seconds}`;
+  tags.append(length);
+  if (song.video) {
+    const badge = document.createElement('span');
+    badge.textContent = 'video';
+    tags.append(badge);
+  }
+
+  card.append(image, meta);
+  // Tabbing to a card preselects it, so the selection is always whatever the
+  // browser thinks is focused — there is never a second, invisible cursor. A
+  // *mouse* focus is left alone: the click below decides for itself, and this
+  // listener would otherwise have preselected the card before it ran.
+  card.addEventListener('focus', () => {
+    if (keyboardFocus(card)) select(index);
+  });
+  // The mouse works the way the keys do: one click preselects the song and
+  // starts it playing behind the list, a second one sings it. So does Enter on
+  // a focused card, which the browser delivers here as a click.
+  card.addEventListener('click', () => {
+    lastPick = 'click';
+    if (song.id === selectedId) void startSong(song);
+    else select(index);
+  });
+  return card;
+}
+
+function renderGrid(): void {
+  shown = songs.filter(wanted);
+  selectedCard = null;
+  // A list that is being searched or filtered is being looked at, not rested
+  // on; `clearSelection` below puts it away for good if the song has gone.
+  element('browse').classList.remove('resting');
 
   const grid = element('grid');
   grid.textContent = '';
+  for (const [index, song] of shown.entries()) grid.append(songCard(song, index));
 
-  for (const song of visible) {
-    const card = document.createElement('button');
-    card.className = 'card';
+  element('count').textContent = `${shown.length} of ${songs.length} songs`;
 
-    const art = song.cover ?? song.background;
-    const image = document.createElement('img');
-    image.loading = 'lazy';
-    image.alt = '';
+  // A song that has just been filtered or searched away cannot stay
+  // preselected: there is nothing on screen to point at any more.
+  if (selectedId !== null && selectedCard === null) clearSelection();
+}
+
+/* ------------------------------ preselection ----------------------------- */
+
+/**
+ * How long the arrows have to settle before the preview loads. Holding an
+ * arrow down across a row of covers should not start twenty downloads.
+ */
+const PREVIEW_DELAY_MS = 420;
+/**
+ * How long the selection has to rest before the rest of the list fades back.
+ * A little after the preview starts, so the music and the dimming read as one
+ * thing rather than two.
+ */
+const REST_DELAY_MS = 900;
+/** Seconds of run-up before the first word, so the preview does not open
+ *  mid-syllable. */
+const PREVIEW_LEAD_IN = 1.5;
+const PREVIEW_VOLUME = 0.8;
+const PREVIEW_FADE_MS = 700;
+/** How far the preview's video may drift from its audio before it is nudged. */
+const PREVIEW_SYNC_SLACK = 0.5;
+
+let previewTimer: ReturnType<typeof setTimeout> | null = null;
+let restTimer: ReturnType<typeof setTimeout> | null = null;
+let previewFade: ReturnType<typeof setInterval> | null = null;
+/** Bumped by every start and stop, so a load that is no longer wanted can
+ *  tell, exactly as `startToken` does for songs. */
+let previewToken = 0;
+/** The song the preview is playing or loading, if any. */
+let previewing: SongEntry | null = null;
+/** Somebody has asked for quiet: keep preselecting, but play nothing. */
+let hushed = false;
+/** How the last preselection was made, so the bar can say "Enter" to someone
+ *  on the keys and "click again" to someone with a mouse. */
+let lastPick: 'key' | 'click' = 'key';
+
+/** How many covers the grid is laying out per row, for the up and down keys. */
+function gridColumns(): number {
+  const columns = getComputedStyle(element('grid')).gridTemplateColumns;
+  return Math.max(1, columns.split(' ').filter((part) => part.length > 0).length);
+}
+
+/**
+ * Bring the list back, and settle on the preselected song again once the
+ * arrows have stopped: the other covers fade out, leaving the song on deck and
+ * the video playing behind it. Any movement calls this, so resting can never
+ * get in the way of finding something.
+ */
+function restSoon(): void {
+  // Fading every cover out with nothing preselected would leave an empty
+  // screen, which is what a scroll with no selection would otherwise do.
+  if (selectedId === null) {
+    stopResting();
+    return;
+  }
+  const browse = element('browse');
+  browse.classList.remove('resting');
+  if (restTimer !== null) clearTimeout(restTimer);
+  restTimer = setTimeout(() => browse.classList.add('resting'), REST_DELAY_MS);
+}
+
+/** Keep the whole list up: nothing is preselected to rest on. */
+function stopResting(): void {
+  element('browse').classList.remove('resting');
+  if (restTimer !== null) clearTimeout(restTimer);
+  restTimer = null;
+}
+
+function selectedIndex(): number {
+  return selectedId === null ? -1 : shown.findIndex((song) => song.id === selectedId);
+}
+
+/**
+ * Preselect a song: mark its card, bring it into view, and — once the arrows
+ * have settled — start playing it quietly behind the list, so a song can be
+ * heard before anyone commits to singing it.
+ */
+function select(index: number): void {
+  const song = shown[index];
+  if (!song) return;
+  const card = element('grid').children[index];
+  if (!(card instanceof HTMLElement)) return;
+
+  restSoon();
+  if (song.id !== selectedId) {
+    selectedCard?.classList.remove('selected');
+    selectedCard = card;
+    card.classList.add('selected');
+    selectedId = song.id;
+    schedulePreview(song);
+  }
+  // Even when it was already the selection: an arrow key means "show me this".
+  card.focus({ preventScroll: true });
+  card.scrollIntoView({ block: 'nearest' });
+}
+
+function clearSelection(): void {
+  stopResting();
+  selectedCard?.classList.remove('selected');
+  selectedCard = null;
+  selectedId = null;
+  stopPreview();
+}
+
+/** Sing whatever is preselected. */
+function startSelected(): void {
+  const song = shown[selectedIndex()];
+  if (song) void startSong(song);
+}
+
+/**
+ * Line up a song to be played behind the list. The bar names it at once, so
+ * the arrows feel immediate, but the track itself waits for them to settle.
+ */
+function schedulePreview(song: SongEntry): void {
+  stopPreview();
+  showPreviewBar(song);
+  if (hushed) return;
+  previewTimer = setTimeout(() => void startPreview(song), PREVIEW_DELAY_MS);
+}
+
+/**
+ * Where to open the preview: just before the singing starts. `gap` is where
+ * the chart's beat zero lands, which in nearly every chart is the first word,
+ * so this skips the intro and goes straight to the part that tells you which
+ * song this is. `#START`, where the library says a song's own playback should
+ * begin, wins if it is later.
+ */
+function previewStart(song: SongEntry): number {
+  const vocals = Math.max(0, song.gap - PREVIEW_LEAD_IN);
+  const at = Math.max(song.start, vocals);
+  // A chart whose gap is past the end of the file: better the top than a
+  // preview that is over before it starts.
+  return at < song.duration - 5 ? at : 0;
+}
+
+function showPreviewBar(song: SongEntry, hint?: string): void {
+  const bar = element('preview-bar');
+  bar.hidden = false;
+  bar.classList.toggle('hushed', hushed);
+  element('preview-song').textContent = `${song.artist} — ${song.title}`;
+  const sing = lastPick === 'click' ? 'Click it again to sing' : 'Enter to sing';
+  element('preview-hint').textContent = hint
+    ?? `${sing} · ${hushed ? 'Space to hear it' : 'Space to hush'}`;
+}
+
+/**
+ * Play the preselected song behind the list: the track, and its video when it
+ * has one, on their own elements so nothing here can disturb a song that is
+ * being sung. Abandons itself if the selection has moved on by the time the
+ * media is ready.
+ */
+async function startPreview(song: SongEntry): Promise<void> {
+  const token = ++previewToken;
+  previewing = song;
+  previewTimer = null;
+
+  const audio = element<HTMLAudioElement>('preview-audio');
+  const video = element<HTMLVideoElement>('preview-video');
+  const image = element<HTMLImageElement>('preview-image');
+
+  const useVideo = settings.showVideo && song.video !== null;
+  video.classList.toggle('showing', useVideo);
+  image.classList.toggle('showing', !useVideo);
+  if (useVideo && song.video) {
+    video.src = songUrl(song, song.video);
+  } else {
+    const art = song.background ?? song.cover;
     if (art) image.src = songUrl(song, art);
+    else image.removeAttribute('src');
+  }
+  element('preview-stage').classList.add('on');
+  showPreviewBar(song);
 
-    const meta = document.createElement('div');
-    meta.className = 'meta';
-    const minutes = Math.floor(song.duration / 60);
-    const seconds = String(Math.round(song.duration % 60)).padStart(2, '0');
-    meta.innerHTML = '<div class="title"></div><div class="artist"></div><div class="tags"></div>';
-    (meta.querySelector('.title') as HTMLElement).textContent = song.title;
-    (meta.querySelector('.artist') as HTMLElement).textContent = song.artist;
-    const tags = meta.querySelector('.tags') as HTMLElement;
-    const length = document.createElement('span');
-    length.textContent = `${minutes}:${seconds}`;
-    tags.append(length);
-    if (song.video) {
-      const badge = document.createElement('span');
-      badge.textContent = 'video';
-      tags.append(badge);
+  audio.volume = 0;
+  audio.src = songUrl(song, song.audio);
+  try {
+    await mediaReady(audio, 15_000);
+  } catch {
+    // A missing or slow file is not worth a notice on the way past: the song
+    // itself will say so properly if anyone picks it.
+    if (token === previewToken) stopPreview();
+    return;
+  }
+  if (token !== previewToken) return;
+
+  const at = previewStart(song);
+  audio.currentTime = at;
+  if (useVideo) video.currentTime = Math.max(0, at + song.videoGap);
+  try {
+    await audio.play();
+  } catch {
+    // Autoplay refused — no keystroke has reached this page yet. The cover or
+    // the video still stands in, and the song plays the moment it is chosen.
+    if (token === previewToken) showPreviewBar(song, 'the browser is holding the sound back');
+    return;
+  }
+  if (token !== previewToken) return;
+  void video.play().catch(() => {});
+  fadeIn(audio, token);
+}
+
+/** Ease the track in, so arrowing along a row is not a series of thumps. */
+function fadeIn(audio: HTMLAudioElement, token: number): void {
+  const step = 50;
+  let elapsed = 0;
+  previewFade = setInterval(() => {
+    if (token !== previewToken) return;
+    elapsed += step;
+    audio.volume = Math.min(PREVIEW_VOLUME, (elapsed / PREVIEW_FADE_MS) * PREVIEW_VOLUME);
+    if (elapsed >= PREVIEW_FADE_MS && previewFade !== null) {
+      clearInterval(previewFade);
+      previewFade = null;
     }
+  }, step);
+}
 
-    card.append(image, meta);
-    card.addEventListener('click', () => void startSong(song));
-    grid.append(card);
+/**
+ * Quiet, or sound again. It sticks: somebody who wants to pick a song in
+ * silence should not have the music come back at the next arrow key, and
+ * somebody who wants to hear the songs should not have to ask twice.
+ */
+function togglePreview(): void {
+  const song = shown[selectedIndex()];
+  if (!song) return;                 // nothing preselected: nothing to hush
+  hushed = !hushed;
+  if (hushed) {
+    stopPreview();
+    showPreviewBar(song);
+  } else {
+    schedulePreview(song);
+  }
+}
+
+function stopPreview(): void {
+  previewToken += 1;
+  previewing = null;
+  if (previewTimer !== null) clearTimeout(previewTimer);
+  previewTimer = null;
+  if (previewFade !== null) clearInterval(previewFade);
+  previewFade = null;
+
+  element('preview-stage').classList.remove('on');
+  element('preview-bar').hidden = true;
+  // Clearing src does not abort the resource already selected: load() does.
+  // Otherwise the video of a song nobody chose keeps downloading all evening.
+  for (const id of ['preview-audio', 'preview-video']) {
+    const media = element<HTMLMediaElement>(id);
+    media.pause();
+    media.removeAttribute('src');
+    media.load();
+  }
+}
+
+/**
+ * Keep the preview's video with its audio. The game does this every frame; a
+ * backdrop behind a song list can be nudged four times a second, which is
+ * enough to hide a stall and costs nothing.
+ */
+/**
+ * Scrolling the list is looking at the list: the covers come back, and settle
+ * again once the scrolling stops. `select` scrolls too, which lands here and
+ * re-arms the same timer it just set — harmless, and it keeps the two ways of
+ * moving through the list behaving identically.
+ */
+function bindScrollWake(): void {
+  element('browse').addEventListener('scroll', () => {
+    if (selectedId !== null) restSoon();
+  }, { passive: true });
+}
+
+function bindPreviewSync(): void {
+  const audio = element<HTMLAudioElement>('preview-audio');
+  const video = element<HTMLVideoElement>('preview-video');
+  audio.addEventListener('timeupdate', () => {
+    if (!previewing || !video.classList.contains('showing') || video.paused) return;
+    const want = audio.currentTime + previewing.videoGap;
+    if (want > 0 && Math.abs(video.currentTime - want) > PREVIEW_SYNC_SLACK) {
+      video.currentTime = want;
+    }
+  });
+}
+
+/**
+ * The arrow keys on the song list. Returns true when the key has been dealt
+ * with here, so the singing shortcuts below never see it.
+ */
+function browseKey(event: KeyboardEvent): boolean {
+  lastPick = 'key';
+  // Cmd+Left is "back", Ctrl+Home is the top of the page: a chord belongs to
+  // the browser, not to the selection.
+  if (event.metaKey || event.ctrlKey || event.altKey) return false;
+  const at = selectedIndex();
+  const jump = (index: number): boolean => {
+    if (shown.length === 0) return true;
+    select(Math.min(Math.max(index, 0), shown.length - 1));
+    return true;
+  };
+  // From nowhere, any arrow lands on the first song rather than guessing.
+  const nudge = (step: number): boolean => jump(at < 0 ? 0 : at + step);
+
+  // In the search box only the keys that lead out of it are ours; every other
+  // letter belongs to what is being typed.
+  if (isTyping(event.target)) {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      return jump(at < 0 ? 0 : at);
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (at < 0) return jump(0);
+      startSelected();
+      return true;
+    }
+    return false;
   }
 
-  element('count').textContent = `${visible.length} of ${songs.length} songs`;
+  switch (event.key) {
+    case 'ArrowRight': event.preventDefault(); return nudge(1);
+    case 'ArrowLeft': event.preventDefault(); return nudge(-1);
+    case 'ArrowDown': event.preventDefault(); return nudge(gridColumns());
+    case 'ArrowUp': event.preventDefault(); return nudge(-gridColumns());
+    case 'Home': event.preventDefault(); return jump(0);
+    case 'End': event.preventDefault(); return jump(shown.length - 1);
+    case 'Enter':
+      // A focused chip or card is a button, and the browser's own click on it
+      // already does the right thing.
+      if (event.target instanceof HTMLButtonElement) return false;
+      if (at < 0) return false;
+      event.preventDefault();
+      startSelected();
+      return true;
+    case ' ':
+      // A card has the focus almost every time this is pressed, and Space on a
+      // focused button would launch the song. Here it means "quiet down".
+      if (event.target instanceof HTMLButtonElement
+        && !(event.target as HTMLElement).classList.contains('card')) return false;
+      event.preventDefault();
+      togglePreview();
+      return true;
+    case 'Escape':
+      if (selectedId === null) return false;
+      event.preventDefault();
+      clearSelection();
+      return true;
+    default: return false;
+  }
 }
 
 /* -------------------------------- singing ------------------------------- */
+
 
 let startToken = 0;
 
@@ -330,6 +808,7 @@ async function startSong(song: SongEntry): Promise<void> {
   const superseded = (): boolean => token !== startToken;
 
   stopSong();
+  stopPreview();        // before the microphone opens, or the preview is sung
   hideNotice();
   currentSong = song;
 
@@ -636,6 +1115,7 @@ let resumeAfterSettings = false;
 /** Open Settings, pausing the song first — nobody wants the chorus running
  *  while they hunt for the right microphone. */
 function openSettings(): void {
+  stopPreview();
   if (game && !game.paused && element('sing').classList.contains('active')) {
     game.pause();
     resumeAfterSettings = true;
@@ -846,8 +1326,11 @@ function isTyping(target: EventTarget | null): boolean {
 
 async function main(): Promise<void> {
   bindSettings();
+  bindPreviewSync();
+  bindScrollWake();
   element<HTMLInputElement>('search').addEventListener('input', (event) => {
-    renderGrid((event.target as HTMLInputElement).value);
+    searchTerm = (event.target as HTMLInputElement).value.trim().toLowerCase();
+    renderGrid();
   });
   element('quit').addEventListener('click', () => { stopSong(); showScreen('browse'); });
   element('again').addEventListener('click', () => { if (currentSong) void startSong(currentSong); });
@@ -858,6 +1341,10 @@ async function main(): Promise<void> {
     // sliders, Esc closes the dialog. Acting on those here too would nudge the
     // song about behind the dialog.
     if (element<HTMLDialogElement>('settings').open) return;
+    // On the song list the arrows move the selection, which is also where the
+    // search box's own Down and Enter are handled — so this comes before the
+    // typing check, and only the keys it claims are taken.
+    if (element('browse').classList.contains('active') && browseKey(event)) return;
     // The search box owns every letter it is given.
     if (isTyping(event.target)) return;
 
@@ -941,6 +1428,7 @@ async function main(): Promise<void> {
     );
   }
   songs = manifest.songs;
+  renderLanguages();
   renderGrid();
 }
 

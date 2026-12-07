@@ -228,22 +228,64 @@ function gapOffsetFor(song: SongEntry): number {
   return loadGaps()[song.id] ?? song.gapOffset ?? 0;
 }
 
-/** Remember a correction locally, and — when a dev server is listening —
- *  write it through to song-overrides.json so it ships to everyone else. */
+function storeGaps(gaps: Record<string, number>): void {
+  try {
+    localStorage.setItem(GAPS_KEY, JSON.stringify(gaps));
+  } catch { /* a full or disabled store must not stop the tuning */ }
+}
+
+/**
+ * Remember a correction locally, and — when something is listening on `/__gap`
+ * — write it through so it outlives this browser.
+ *
+ * Two different things listen. In dev it is Vite's middleware, which records
+ * the correction in `song-overrides.json` and answers 204; the chart is
+ * untouched, so the local copy stays. In production it is `gapd` on the box,
+ * which edits the chart's `#GAP` line itself and answers 200 — and then the
+ * local copy has to go, which `absorbWriteThrough` does.
+ */
 async function saveGapOffset(song: SongEntry, offset: number): Promise<void> {
   const gaps = loadGaps();
   if (offset === 0) delete gaps[song.id];
   else gaps[song.id] = offset;
+  storeGaps(gaps);
   try {
-    localStorage.setItem(GAPS_KEY, JSON.stringify(gaps));
-  } catch { /* a full or disabled store must not stop the tuning */ }
-  try {
-    await fetch('/__gap', {
+    const response = await fetch('/__gap', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ id: song.id, offset }),
     });
-  } catch { /* no dev server: the local copy is all we get */ }
+    // 204 is the dev middleware, which has no body and changed no chart.
+    if (response.ok && response.status !== 204) await absorbWriteThrough(song, response);
+  } catch { /* nothing listening: the local copy is all we get */ }
+}
+
+/**
+ * Forget a correction that is now baked into the chart file.
+ *
+ * `gapOffsetFor` is `localStorage ?? song.gapOffset ?? 0`, so a correction
+ * living in the chart *and* still remembered here would be applied twice the
+ * next time the song is played — the words would end up twice as far out as
+ * they started. The server clears the override in the served `songs.json` for
+ * everyone else; this clears the two copies this browser holds.
+ *
+ * `chartText` and `gapOffset` are deliberately left alone. The game is already
+ * tuned correctly against the chart as it was loaded, and re-cutting it now
+ * would only reproduce the same result; the next play fetches the fixed chart
+ * and needs no offset at all.
+ */
+async function absorbWriteThrough(song: SongEntry, response: Response): Promise<void> {
+  let written = false;
+  try {
+    const body = await response.json() as { written?: unknown };
+    written = body.written === true;
+  } catch { return; }          // not gapd, or not JSON: leave the local copy
+  if (!written) return;
+  const gaps = loadGaps();
+  delete gaps[song.id];
+  storeGaps(gaps);
+  song.gapOffset = 0;
+  showTuning(gapOffset, 'saved to the chart');
 }
 
 function showTuning(offset: number, note = ''): void {

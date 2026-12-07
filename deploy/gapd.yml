@@ -1,0 +1,43 @@
+# The gap-correction service, for the family karaoke site.
+#
+# Paste this service into /home/artiom/code/staging-infra/docker-compose.yml,
+# and add the /__gap route from deploy/Caddyfile.sing to the Caddyfile.
+#
+# This is the only thing in the whole project that runs code on the server.
+# Everything else is Caddy serving files. It exists because a gap correction is
+# noticed while singing, and in production the tuning keys have nowhere to send
+# it: /__gap is Vite dev middleware, so the fix never leaves that one browser.
+#
+# No Dockerfile: gapd.py is standard library only, so the stock Python image
+# plus a mount is the whole of it. deploy.sh pushes gapd.py and fix_gap.py to
+# /srv/sing/gapd, so a deploy updates the service.
+#
+# `-s` and not `-I`: isolated mode drops the script's own directory from
+# sys.path, and gapd.py imports shift_bytes from fix_gap.py next to it.
+
+  gapd:
+    image: python:3.13-alpine
+    restart: unless-stopped
+    command: ["python3", "-s", "/app/gapd.py"]
+    environment:
+      SONGS: /songs
+      ALLOWLIST: /allowlist/family-emails.txt
+      BACKUPS: /backups
+      MANIFEST: /manifest/songs.json
+      PORT: "8000"
+    volumes:
+      # The service code, pushed by deploy.sh. A directory, not the two files:
+      # a single-file bind mount pins the inode and rsync replaces by rename.
+      - /srv/sing/gapd:/app:ro
+      # The library. Writable, which nothing else here is — gapd only ever
+      # rewrites a chart's #GAP line, byte for byte, via fix_gap.shift_bytes,
+      # after copying the previous bytes into /backups.
+      - /srv/sing/songs:/songs:rw
+      - /srv/sing/chart-backups:/backups:rw
+      # The served manifest, so a corrected song's stale gapOffset can be
+      # cleared. Left in place it would be applied on top of the fixed chart.
+      - /srv/sing/app:/manifest:rw
+      # Who the admin is: the first usable line of oauth2-proxy's own
+      # allowlist. Read-only, and read per request so it takes effect at once.
+      - ./oauth2-proxy-google:/allowlist:ro
+    networks: [staging]

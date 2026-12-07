@@ -11,3 +11,6 @@ deploy/family-emails.txt
 .env
 .env.*
 !.env.example
+
+# Python bytecode, from importing scripts/fix_gap.py
+__pycache__/

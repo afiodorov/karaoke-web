@@ -55,6 +55,17 @@
 				}
 			}
 
+			# The admin's gap corrections, written into the chart itself.
+			# gapd decides who the admin is by reading the first usable line of
+			# the same allowlist oauth2-proxy uses, so no email address appears
+			# in this file or anywhere else in this repo, which is public.
+			# Everyone signed in can reach this path; gapd answers 403 to
+			# everyone but the admin, and trusts X-Auth-Request-User only
+			# because Caddy overwrites whatever the client sent.
+			handle /__gap {
+				reverse_proxy gapd:8000
+			}
+
 			# The song library: 7.3 GB of audio, art and video straight off
 			# the disk. file_server does Range requests, which is what makes
 			# seeking inside a 61 MB video work.

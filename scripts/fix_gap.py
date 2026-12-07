@@ -22,9 +22,14 @@ def chart_path(folder):
     return os.path.join(full, sorted(txts)[0])
 
 
-def shift(path, delta_ms, write):
-    with open(path, 'rb') as fh:
-        data = fh.read()
+def shift_bytes(data, delta_ms):
+    """Return (old_gap, new_gap, new_bytes) for a chart shifted by delta_ms.
+
+    Pure: no file touched. Only the #GAP line is rebuilt, so encoding, byte
+    order marks, line endings and every other character survive. Shared with
+    gapd.py, which applies the same edit on the server — one implementation,
+    so the two cannot drift apart on the one line we are allowed to write.
+    """
     lines = data.split(b'\n')
     for i, line in enumerate(lines):
         stripped = line.rstrip(b'\r')
@@ -43,13 +48,23 @@ def shift(path, delta_ms, write):
         if line.endswith(b'\r'):
             rebuilt += b'\r'
         lines[i] = rebuilt
-        if write:
-            tmp = path + '.tmp'
-            with open(tmp, 'wb') as fh:
-                fh.write(b'\n'.join(lines))
-            os.replace(tmp, path)          # atomic: no half-written chart
-        return old, new
-    raise ValueError(f'no #GAP line in {os.path.basename(path)}')
+        return old, new, b'\n'.join(lines)
+    raise ValueError('no #GAP line')
+
+
+def shift(path, delta_ms, write):
+    with open(path, 'rb') as fh:
+        data = fh.read()
+    try:
+        old, new, rebuilt = shift_bytes(data, delta_ms)
+    except ValueError:
+        raise ValueError(f'no #GAP line in {os.path.basename(path)}') from None
+    if write:
+        tmp = path + '.tmp'
+        with open(tmp, 'wb') as fh:
+            fh.write(rebuilt)
+        os.replace(tmp, path)          # atomic: no half-written chart
+    return old, new
 
 
 def main(argv):

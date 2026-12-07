@@ -19,7 +19,8 @@ songs.
 | `scripts/fix_gap.py` | rewrites a chart's `#GAP` line, byte for byte |
 | `scripts/vocal_signal.py` | mid-minus-side vocal isolator used by the checker |
 | `scripts/deploy.sh` | build + rsync to the server. Run 2026-12-07. |
-| `deploy/` | the box's side: Caddy site block, the Google oauth2-proxy, the email allowlist |
+| `scripts/gapd.py` | the admin's gap corrections, written into the chart on the box |
+| `deploy/` | the box's side: Caddy site block, the Google oauth2-proxy, gapd, the email allowlist |
 | `CHART-TIMING.md` | which charts were mistimed, what was changed, and why |
 
 `~/songs` is the library and has **no backup**. Charts are backed up at
@@ -143,7 +144,14 @@ rsync is incremental so it only moves the mp4s).
 
 - `./scripts/deploy.sh` dry-runs by default; `--go` sends audio and art
   (~700 MB), `--go --video` sends videos too (~7.3 GB). Defaults to
-  `HOST=linuxbox`, `REMOTE=/srv/sing`.
+  `HOST=linuxbox`, `REMOTE=/srv/sing`. It also pushes `gapd.py` and
+  `fix_gap.py`, so a deploy is how the gap service gets updated.
+- **The server owns the charts.** Corrections are made on the box, so `*.txt`
+  is pushed with `--ignore-existing`: a new song gets its chart, an existing
+  one is never overwritten. Without that every deploy would silently revert
+  every correction. `--pull-charts` brings them home for UltraStar, backing the
+  local charts up to `~/songs-chart-backups` first — the only thing in the
+  script that writes to the library.
 - **`/srv` is root-owned**, so the script's own `mkdir -p` cannot create
   `/srv/sing` — it was made once by hand with `sudo` and `chown` to the user
   the deploy runs as. A fresh server needs that again before the first run.
@@ -188,10 +196,41 @@ video work. No application code is involved in authentication at all.
   on HTTPS or localhost.
 - Keep it out of search engines.
 - **Three households, not one.** Each singer is a separate user with their own
-  browser. Settings, gap corrections and the chosen microphone all
-  live in `localStorage`, so each gets their own — which is right for
-  microphone and delay, but means a gap fix made by one does not reach the
-  others. That is the argument for the next item.
+  browser, so settings, the chosen microphone and the microphone delay all live
+  in `localStorage` and each gets their own — which is right, since a phone on
+  Bluetooth needs a very different `micDelay` from a laptop with a USB mic.
+  Gap corrections used to be stuck there too; `gapd` is what gets them out.
+
+### The admin, and gap corrections
+
+`scripts/gapd.py` is the only thing in this project that runs code on the
+server. Everything else is Caddy serving files.
+
+The tuning keys have always POSTed to `/__gap`. In dev that is Vite
+middleware, which records the correction in `song-overrides.json` and answers
+204. In production it is `gapd`, which rewrites the chart's `#GAP` line and
+answers 200 — so a correction made while singing in the living room reaches the
+chart, the other two households, and UltraStar on the desktop.
+
+- **The admin is the first usable line of `family-emails.txt`**, read per
+  request. That keeps the address out of this repo, which is public, and out of
+  the Caddyfile; the one place the family's own addresses live is that single
+  gitignored file on the box. Everyone signed in may reach `/__gap`; `gapd`
+  answers 403 to everyone but the admin.
+- It trusts `X-Auth-Request-User` only because Caddy overwrites whatever the
+  client sent. Absent means the request did not come through Caddy, and is
+  refused.
+- **Every write is backed up first**, to `/srv/sing/chart-backups`, and the
+  names carry microseconds: `[` and `]` POST on *every* keypress, so several
+  writes a second are normal, and a second-resolution name had each backup
+  clobber the one before it until the pristine chart was gone.
+- The chart edit is `fix_gap.shift_bytes`, the same byte-exact function the CLI
+  uses, followed by an atomic `os.replace`. One implementation, so the two
+  cannot drift on the only line we are allowed to write.
+- On a 200 the client **forgets its local copy** (`absorbWriteThrough`), and
+  `gapd` clears the song's `gapOffset` from the served `songs.json`. Both are
+  necessary: `gapOffsetFor` is `localStorage ?? song.gapOffset ?? 0`, so a
+  correction living in the chart *and* still remembered would be applied twice.
 
 ## Long term: get rid of the JSON
 
@@ -211,8 +250,12 @@ python3 scripts/fix_gap.py --go "Maluma - Hawái" 2634
 python3 scripts/fix_gap.py --go "Sam Smith - Too Good At Goodbyes" -170
 ```
 
+`gapd` already writes through to the chart in production, so any correction
+made from now on goes straight into the file and never enters this JSON. What
+is left is the two entries above, made before it existed.
+
 Then the long-term shape: the tuning keys write straight through to the chart
-file in dev, `song-overrides.json` disappears, and the chart is the single
+file in dev too, `song-overrides.json` disappears, and the chart is the single
 source of truth for both this app and UltraStar. `public/songs.json` can stay —
 it is a generated build artefact, not state.
 

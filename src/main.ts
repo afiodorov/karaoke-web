@@ -299,9 +299,11 @@ async function startSong(song: SongEntry): Promise<void> {
     chart,
     audio,
     video: useVideo ? video : null,
-    mic,
+    // One microphone, one singer, for now: the engine takes a list so a second
+    // one is a settings change rather than an engine change.
+    mics: [mic],
     settings,
-    onFinish: showResult,
+    onFinish: (results) => { if (results[0]) showResult(results[0]); },
   });
   game.start();
 }

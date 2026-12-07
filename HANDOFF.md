@@ -8,7 +8,8 @@ hunting for songs.
 
 | path | what |
 |---|---|
-| `src/game.ts` | the engine: clock, scoring, seeking, tuning, all drawing |
+| `src/game.ts` | the engine: clock, media, seeking, tuning, all drawing |
+| `src/scorer.ts` | one singer's scoring; `Game` holds one `Scorer` per player |
 | `src/parser.ts` | `.txt` chart → `Chart`; the one place GAP and BPM become seconds |
 | `src/mic.ts` | getUserMedia + AudioWorklet plumbing |
 | `src/pitch-processor.ts` | CAMDF pitch detection, runs in the worklet |
@@ -48,7 +49,7 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   flawless half-song is not "Tone Deaf". At the end it equals the absolute
   rating, and a test pins that.
 
-213 tests, run against the real library. `npm run check` is types + tests.
+227 tests, run against the real library. `npm run check` is types + tests.
 
 ## Next: two players
 
@@ -60,30 +61,48 @@ library is a duet (Luis Fonsi & Demi Lovato — Échame la culpa), so duet chart
 are not the interesting case.
 
 **The interesting case is two people on one track** — parents singing together,
-or against each other. That needs:
+or against each other.
 
-1. **Extract a `Scorer` from `Game`.** Today `Game` owns one set of
-   `score`, `scoreGolden`, `scoreLine`, `snapshots`, `noteCursor`, `lastBeat`,
-   `nextLineToSettle`, `trail` and `trace`, and also owns the clock, the media
-   and the drawing. Pull the per-singer state into a class the `Game` holds an
-   array of. Do this first; everything else is easy afterwards and horrible
-   before. Seeking and `retune` must fan out to every scorer — `seek` already
-   restores snapshots, so it needs to do that per player.
-2. **A `Mic` per player**, each pinned to its own `deviceId`. `Mic` is already
-   per-instance, so this is mostly settings and UI: the picker is single-select
-   and `settings.deviceId` is a single string. Two cheap USB mics on one laptop
-   usually enumerate fine; check `groupId` to stop both players being assigned
-   the same physical device.
-3. **Echo cancellation gets harder.** With two mics in one room each hears the
+**Step 1, the `Scorer` extraction, is done.** `src/scorer.ts` owns everything
+personal to a voice: `score`, `scoreGolden`, `scoreLine`, `snapshots`,
+`noteCursor`, `lastBeat`, `nextLineToSettle`, `trail`, `trace`, and the pace and
+rating that follow from them. `Game` owns the song and the screen, takes
+`mics: (PitchSource | null)[]`, and holds one `Scorer` per entry. The things
+that must reach every singer do:
+
+- `update`, `seek` (so `skipGap`, `rewind`, `jump`), `retune` and
+  `settleRemainingLines` all fan out, each scorer restoring its own snapshots.
+- `onFinish` hands back a `SongResult[]`; `results()` is the list,
+  `singers` the scorers. `total`, `pace`, `result()` and `setMic(mic)` still
+  answer for player 1, so the single-player callers are unchanged.
+- The notes are flattened once, into a `PreparedChart` the scorers share, so a
+  second singer costs no extra copy of the chart.
+
+Four tests in `tests/scoring.test.ts` ("two singers in …") hold the fan-out
+down: break any one of `update`, `seek` or `retune` to only touch `scorers[0]`
+and they fail. `harnessFor(chart, [singer, singer])` is how to add more.
+
+What is left:
+
+1. **A `Mic` per player**, each pinned to its own `deviceId`. `Mic` is already
+   per-instance and `Game` already takes a list, so this is settings and UI
+   only: the picker is single-select and `settings.deviceId` is a single
+   string. Two cheap USB mics on one laptop usually enumerate fine; check
+   `groupId` to stop both players being assigned the same physical device.
+   `main.ts` still passes `mics: [mic]`, so nothing on screen has changed yet.
+2. **Echo cancellation gets harder.** With two mics in one room each hears the
    other singer. `echoCancellation` is tuned for a speaker, not for a second
    voice. Expect crosstalk and consider the noise gate per player.
-4. **Drawing.** Two staves stacked, or one staff with two traces in different
-   colours. Two score readouts, two pitch markers. The result screen becomes
-   two columns with a winner.
-5. **Rating per player** — `pace` is already per-scorer once step 1 is done.
+3. **Drawing.** The shared staff already draws every scorer: a colour per
+   player (player 1 keeps the old palette, so one singer looks exactly as
+   before), the hit/miss trail split into a lane per singer, and one score
+   readout per singer stacked down the right. Still to decide: the live
+   note tab on the right edge is drawn at the same x for everyone, so two of
+   them overlap; and the result screen is still one column, with no winner.
+4. **Rating per player** is done — `pace` and `ratingSoFar` are per scorer.
 
-A sensible first milestone: two scorers on one shared staff, two colours, one
-mic each, no layout changes. That proves the refactor without touching design.
+So the first milestone is now one step away: give the settings a second device
+and pass two mics.
 
 ## Then: deploying
 

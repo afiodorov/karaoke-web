@@ -1,46 +1,32 @@
-// Sing screen: clock, scoring and rendering.
+// Sing screen: the clock, the media and all the drawing.
 //
-// Scoring is UltraStar Deluxe's, from UNote.pas:
-//   MAX_SONG_SCORE = 10000, of which MAX_SONG_LINE_BONUS = 1000
-//   per hit beat: points += (maxSongPoints / scoreValue) * scoreFactor
-//   factors: normal 1, golden 2, freestyle 0
-//   the sung pitch class is folded into the target's octave before comparing
-//   tolerance: 2 - difficulty semitones (easy 2, medium 1, hard 0)
+// The scoring itself lives in Scorer, one per singer: a Game owns the song and
+// the screen, a Scorer owns a voice. Everything that moves the clock — seeking,
+// rewinding, retuning — must fan out to every scorer, or one singer would be
+// scored against a different position in the song than the other.
 //
 // update() must stay free of DOM access: that is what lets the scoring run
 // headless in tests. Only draw() touches the canvas.
 
+import { DETECTION_BEAT_OFFSET, prepareChart, Scorer } from './scorer';
+import type { PreparedChart, TracePoint, TrailPoint } from './scorer';
 import type {
   Chart, ChartLine, Note, Playback, PitchSource, Settings, SongResult,
 } from './types';
 
-export const MAX_SONG_SCORE = 10_000;
-const MAX_LINE_BONUS = 1_000;
-// How many beats may be scored in one frame. requestAnimationFrame stops in a
-// backgrounded tab while audio.currentTime keeps running, so without a bound
-// the catch-up loop would score hundreds of beats against the single pitch
-// sample taken on return. Skipped beats count as neither hits nor misses.
-const MAX_CATCHUP_BEATS = 8;
-// UltraStar offsets the *detection* beat by half a beat (UBeatTimer.pas:296,
-// MidBeatD) while leaving the lyric beat alone. Without it, a pitch sample is
-// credited to a beat half a beat late — 30 ms at BPM 250 but 75 ms at BPM 100,
-// so it cannot be dialled out with one global microphone delay.
-export const DETECTION_BEAT_OFFSET = -0.5;
+export { DETECTION_BEAT_OFFSET, MAX_SONG_SCORE, ratingFor, Scorer } from './scorer';
 
 /** The detector's halftone 0 is C2, which is MIDI 36. */
 const LOWEST_MIDI = 36;
 /** UltraStar writes note 0 as middle C, MIDI 60. */
 const CHART_TONE_MIDI = 60;
-const NOTE_NAMES = ['C', 'C\u266f', 'D', 'D\u266f', 'E', 'F', 'F\u266f', 'G', 'G\u266f', 'A', 'A\u266f', 'B'];
+const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
 
 /** "A3" and the like, from the detector's halftone index. */
 export function noteName(toneAbs: number): string {
   const midi = toneAbs + LOWEST_MIDI;
   return `${NOTE_NAMES[midi % 12] ?? '?'}${Math.floor(midi / 12) - 1}`;
 }
-
-/** Points that must have been on offer before a rating is worth showing. */
-const MIN_JUDGED = 300;
 
 /** How many seconds of free singing to show while nothing is being sung. */
 const FREE_WINDOW = 6;
@@ -49,36 +35,39 @@ const LEAD_IN = 2;
 // Only offer to skip a gap at least this long: anything shorter is musical.
 const MIN_SKIPPABLE_GAP = 4;
 
-const RATINGS: ReadonlyArray<readonly [number, string]> = [
-  [2000, 'Tone Deaf'], [4000, 'Amateur'], [6000, 'Wannabe'],
-  [8000, 'Rising Star'], [9000, 'Hit Artist'], [9800, 'Superstar'],
-  [Infinity, 'Ultrastar'],
+/**
+ * One singer's colours. Player 1 keeps exactly the single-player palette, so
+ * nothing changes on screen until a second microphone is in play.
+ */
+interface PlayerColours {
+  /** The pitch line over the staff. */
+  trace: string;
+  /** The same line while nothing is being sung, drawn freely. */
+  free: string;
+  hit: string;
+  miss: string;
+  label: string;
+}
+
+const PALETTE: readonly PlayerColours[] = [
+  {
+    trace: 'rgba(125, 211, 252, 0.95)',
+    free: 'rgba(125, 211, 252, 0.75)',
+    hit: '#4ade80',
+    miss: 'rgba(248, 113, 113, 0.75)',
+    label: '#7dd3fc',
+  },
+  {
+    trace: 'rgba(192, 132, 252, 0.95)',
+    free: 'rgba(192, 132, 252, 0.75)',
+    hit: '#c084fc',
+    miss: 'rgba(248, 113, 113, 0.55)',
+    label: '#c084fc',
+  },
 ];
 
-export function ratingFor(score: number): string {
-  for (const [limit, name] of RATINGS) if (score <= limit) return name;
-  return 'Ultrastar';
-}
-
-interface PositionedNote extends Note {
-  lineIndex: number;
-}
-
-/** One sample of what the singer is doing, recorded every frame. */
-interface TracePoint {
-  /** Fractional detection beat. */
-  beat: number;
-  /** Pitch class 0..11, or null when nothing was heard. */
-  tone: number | null;
-  /** Halftone index over C2-C6, kept so the contour keeps its octave. */
-  toneAbs: number | null;
-}
-
-interface TrailPoint {
-  beat: number;
-  /** null when the singer was silent on this beat. */
-  tone: number | null;
-  hit: boolean;
+function coloursFor(player: number): PlayerColours {
+  return PALETTE[player % PALETTE.length] as PlayerColours;
 }
 
 interface Syllable {
@@ -93,9 +82,11 @@ export interface GameOptions {
   chart: Chart;
   audio: Playback;
   video: HTMLVideoElement | null;
-  mic: PitchSource | null;
+  /** One microphone per singer; a null entry is a singer nobody can hear yet.
+   *  Empty means one unheard singer, so there is always something to score. */
+  mics: (PitchSource | null)[];
   settings: Pick<Settings, 'micDelay' | 'difficulty'>;
-  onFinish: (result: SongResult) => void;
+  onFinish: (results: SongResult[]) => void;
   /** Override the catch-up bound. Exists so tests can disable it. */
   maxCatchupBeats?: number;
 }
@@ -103,39 +94,15 @@ export interface GameOptions {
 export class Game {
   private readonly canvas: HTMLCanvasElement | null;
   private readonly ctx: CanvasRenderingContext2D | null;
-  private chart: Chart;
+  private prepared: PreparedChart;
   private readonly audio: Playback;
   private readonly video: HTMLVideoElement | null;
-  private mic: PitchSource | null;
   private readonly settings: Pick<Settings, 'micDelay' | 'difficulty'>;
-  private readonly onFinish: (result: SongResult) => void;
+  private readonly onFinish: (results: SongResult[]) => void;
 
-  private notes: PositionedNote[];
-  private scorableLines: number;
-  private readonly maxCatchupBeats: number;
+  /** One per singer, never empty: `scorers[0]` is always there. */
+  private readonly scorers: [Scorer, ...Scorer[]];
   private readonly syllableCache = new Map<number, Syllable[]>();
-
-  private noteCursor = 0;
-  private lastBeat: number;
-  private nextLineToSettle = 0;
-  private trail: TrailPoint[] = [];
-  /** Continuous pitch, drawn as a line so the singer can see where they are
-   *  even between notes and when far off the melody. */
-  private trace: TracePoint[] = [];
-  /** Running note+golden total as of the last settled line (USDX's ScoreLast). */
-  private scoreAtLastLine = 0;
-  /** Score as it stood just before each line's first beat was scored, so that
-   *  rewinding to a line can undo exactly what that line earned. */
-  private readonly snapshots = new Map<number, ScoreSnapshot>();
-  private lineBeingScored = -1;
-  private lastHitAt = 0;
-
-  /** Points from normal notes, before rounding. */
-  private score = 0;
-  /** Points from golden notes, before rounding. */
-  private scoreGolden = 0;
-  /** Points from completed lines. */
-  private scoreLine = 0;
 
   private running = false;
   private finished = false;
@@ -143,46 +110,55 @@ export class Game {
   constructor(options: GameOptions) {
     this.canvas = options.canvas;
     this.ctx = options.canvas?.getContext('2d') ?? null;
-    this.chart = options.chart;
+    this.prepared = prepareChart(options.chart);
     this.audio = options.audio;
     this.video = options.video;
-    this.mic = options.mic;
     this.settings = options.settings;
     this.onFinish = options.onFinish;
-    this.maxCatchupBeats = options.maxCatchupBeats ?? MAX_CATCHUP_BEATS;
 
-    this.notes = options.chart.lines.flatMap((line, lineIndex) =>
-      line.notes.map((note) => ({ ...note, lineIndex })));
-    // Lines made only of freestyle notes cannot be scored, so they must not
-    // dilute the line bonus; otherwise a flawless run could never reach 10000.
-    this.scorableLines = Math.max(1, options.chart.lines.filter((l) => l.scoreValue > 0).length);
-    this.lastBeat = Math.floor(
-      DETECTION_BEAT_OFFSET + options.chart.beatOf(Math.max(options.chart.start, 0)),
-    ) - 1;
+    const mics = options.mics.length > 0 ? options.mics : [null];
+    const make = (mic: PitchSource | null): Scorer => new Scorer({
+      prepared: this.prepared,
+      mic,
+      settings: options.settings,
+      ...(options.maxCatchupBeats === undefined ? {} : { maxCatchupBeats: options.maxCatchupBeats }),
+    });
+    this.scorers = [make(mics[0] ?? null), ...mics.slice(1).map((mic) => make(mic))];
   }
 
-  /**
-   * The three displayed figures and their total, rounded once. Both the HUD and
-   * the result card read this, so the breakdown always adds up to the total.
-   */
-  private scoreParts(): Omit<SongResult, 'rating'> {
-    const notes = Math.round(this.score / 10) * 10;
-    // One of the two is rounded against the other so a flawless run lands on
-    // exactly 10000 rather than 10010 (see the comment in UNote.pas:625-640).
-    const golden = notes < this.score
-      ? Math.ceil(this.scoreGolden / 10) * 10
-      : Math.floor(this.scoreGolden / 10) * 10;
-    const lineBonus = Math.floor(Math.round(this.scoreLine) / 10) * 10;
-    return {
-      notes,
-      golden,
-      lineBonus,
-      total: Math.min(MAX_SONG_SCORE, notes + golden + lineBonus),
-    };
+  private get chart(): Chart {
+    return this.prepared.chart;
+  }
+
+  /** How many people are being scored. */
+  get players(): number {
+    return this.scorers.length;
+  }
+
+  /** The scorers, in player order, for the drawing and the result screen. */
+  get singers(): readonly Scorer[] {
+    return this.scorers;
+  }
+
+  /** Player 1, who is the only player in a single-singer game. */
+  private get first(): Scorer {
+    return this.scorers[0];
   }
 
   get total(): number {
-    return this.scoreParts().total;
+    return this.first.total;
+  }
+
+  get pace(): number {
+    return this.first.pace;
+  }
+
+  result(): SongResult {
+    return this.first.result();
+  }
+
+  results(): SongResult[] {
+    return this.scorers.map((scorer) => scorer.result());
   }
 
   start(): void {
@@ -231,80 +207,16 @@ export class Game {
       this.finished = true;
       this.settleRemainingLines();
       this.stop();
-      this.onFinish(this.result());
+      this.onFinish(this.results());
       return;
     }
     requestAnimationFrame(this.loop);
   };
 
-  /**
-   * The most that could have been scored by this point in the song: every note
-   * beat already gone past, plus the line bonus of every line already settled.
-   *
-   * The ratings are written for a finished song, so judging a running total
-   * against them calls a flawless singer "Tone Deaf" until the last chorus.
-   * Scoring against what has actually been sung fixes that, and costs nothing
-   * at the end, where this reaches the full 10000 and the rating is unchanged.
-   */
-  private maxScoreSoFar(): number {
-    let consumed = 0;
-    for (const note of this.notes) {
-      if (note.factor === 0) continue;
-      const beatsPassed = Math.min(note.duration, this.lastBeat + 1 - note.beat);
-      if (beatsPassed > 0) consumed += beatsPassed * note.factor;
-    }
-    const notes = this.chart.scoreValue > 0
-      ? ((MAX_SONG_SCORE - MAX_LINE_BONUS) / this.chart.scoreValue) * consumed
-      : 0;
-
-    let settled = 0;
-    for (const line of this.chart.lines) {
-      if (line.scoreValue > 0 && line.endBeat <= this.lastBeat) settled += 1;
-    }
-    return notes + (MAX_LINE_BONUS / this.scorableLines) * settled;
-  }
-
-  /** The score this run is on course for: what was earned, over what was on
-   *  offer so far, expressed in full-song terms. */
-  get pace(): number {
-    const available = this.maxScoreSoFar();
-    if (available <= 0) return 0;
-    return Math.min(MAX_SONG_SCORE, (this.total / available) * MAX_SONG_SCORE);
-  }
-
-  result(): SongResult {
-    const parts = this.scoreParts();
-    return { ...parts, rating: ratingFor(this.pace) };
-  }
-
   update(now: number): void {
     // The mic hears the singer later than the speakers play the track.
     const singTime = now - this.settings.micDelay / 1000;
-    const beatNow = Math.floor(DETECTION_BEAT_OFFSET + this.chart.beatOf(singTime));
-    const tone = this.mic?.currentTone() ?? -1;
-
-    // Sample the voice every frame, not just on scoreable beats: the guide
-    // line has to be continuous to be any use.
-    const exactBeat = DETECTION_BEAT_OFFSET + this.chart.beatOf(singTime);
-    const previous = this.trace[this.trace.length - 1];
-    if (!previous || exactBeat > previous.beat) {
-      const abs = this.mic?.currentToneAbs?.() ?? -1;
-      this.trace.push({
-        beat: exactBeat,
-        tone: tone < 0 ? null : tone,
-        toneAbs: abs < 0 ? null : abs,
-      });
-      if (this.trace.length > 6000) this.trace = this.trace.slice(3000);
-    }
-
-    if (beatNow - this.lastBeat > this.maxCatchupBeats) {
-      this.lastBeat = beatNow - this.maxCatchupBeats;
-    }
-    while (this.lastBeat < beatNow) {
-      this.lastBeat += 1;
-      this.scoreBeat(this.lastBeat, tone);
-    }
-    this.settleLinesUpTo(beatNow);
+    for (const scorer of this.scorers) scorer.advance(singTime);
 
     if (this.video) {
       // UScreenSingController.pas:317 — VideoGAP + position, not minus.
@@ -315,85 +227,8 @@ export class Game {
     }
   }
 
-  /** The note covering this beat, if any. Beats only ever move forward. */
-  private noteAtBeat(beat: number): PositionedNote | null {
-    let note = this.notes[this.noteCursor];
-    while (note && note.beat + note.duration <= beat) {
-      this.noteCursor += 1;
-      note = this.notes[this.noteCursor];
-    }
-    if (note && note.beat <= beat && beat < note.beat + note.duration) return note;
-    return null;
-  }
-
-  private scoreBeat(beat: number, tone: number): void {
-    const note = this.noteAtBeat(beat);
-    if (!note || note.factor === 0) return;
-
-    if (note.lineIndex !== this.lineBeingScored) {
-      this.lineBeingScored = note.lineIndex;
-      if (!this.snapshots.has(note.lineIndex)) {
-        this.snapshots.set(note.lineIndex, {
-          score: this.score,
-          scoreGolden: this.scoreGolden,
-          scoreLine: this.scoreLine,
-          scoreAtLastLine: this.scoreAtLastLine,
-          nextLineToSettle: this.nextLineToSettle,
-        });
-      }
-    }
-
-    if (tone < 0) {
-      this.trail.push({ beat, tone: null, hit: false });
-      return;
-    }
-
-    // Fold the sung pitch class into the target note's octave.
-    let folded = tone;
-    while (folded - note.tone > 6) folded -= 12;
-    while (folded - note.tone < -6) folded += 12;
-
-    const tolerance = 2 - this.settings.difficulty;
-    const hit = Math.abs(note.tone - folded) <= tolerance;
-
-    if (hit) {
-      const points = ((MAX_SONG_SCORE - MAX_LINE_BONUS) / this.chart.scoreValue) * note.factor;
-      if (note.type === '*' || note.type === 'G') this.scoreGolden += points;
-      else this.score += points;
-      this.lastHitAt = performance.now();
-    }
-    this.trail.push({ beat, tone: hit ? note.tone : folded, hit });
-    if (this.trail.length > 4000) this.trail = this.trail.slice(2000);
-  }
-
-  /**
-   * Award each finished line its share of the bonus, in proportion to the
-   * points earned on it (UScreenSingController.pas:1723-1762). Weighing points
-   * rather than counting beats is what makes a missed golden note cost double,
-   * as it does in the note score. The "- 2" is UltraStar's small forgiveness so
-   * the bonus does not demand literal perfection.
-   */
-  private settleLinesUpTo(beat: number): void {
-    const lines = this.chart.lines;
-    const maxNotePoints = MAX_SONG_SCORE - MAX_LINE_BONUS;
-    let line = lines[this.nextLineToSettle];
-    while (line && line.endBeat <= beat) {
-      this.nextLineToSettle += 1;
-      if (line.scoreValue > 0) {
-        const earned = this.score + this.scoreGolden - this.scoreAtLastLine;
-        const maxLineScore = maxNotePoints * (line.scoreValue / this.chart.scoreValue);
-        const perfection = maxLineScore <= 2
-          ? 1
-          : Math.min(Math.max(earned / (maxLineScore - 2), 0), 1);
-        this.scoreLine += (MAX_LINE_BONUS / this.scorableLines) * perfection;
-      }
-      this.scoreAtLastLine = this.score + this.scoreGolden;
-      line = lines[this.nextLineToSettle];
-    }
-  }
-
   settleRemainingLines(): void {
-    this.settleLinesUpTo(Infinity);
+    for (const scorer of this.scorers) scorer.settleRemainingLines();
   }
 
   // -------------------------------- seeking --------------------------------
@@ -415,9 +250,9 @@ export class Game {
     return true;
   }
 
-  /** Swap the microphone without interrupting the song. */
-  setMic(mic: PitchSource | null): void {
-    this.mic = mic;
+  /** Swap one singer's microphone without interrupting the song. */
+  setMic(mic: PitchSource | null, player = 0): void {
+    this.scorers[player]?.setMic(mic);
   }
 
   /** Jump a fixed distance through the song, for finding a spot quickly. */
@@ -455,83 +290,27 @@ export class Game {
   }
 
   /**
-   * Move the clock, and the scoring state with it. Rewinding restores the
-   * score as it stood before the line being returned to, so a line replayed is
-   * not a line paid for twice.
+   * Move the clock, and every singer's scoring state with it. Rewinding
+   * restores each score as it stood before the line being returned to, so a
+   * line replayed is not a line paid for twice — for any of them.
    */
   private seek(time: number): void {
     const target = Math.min(Math.max(time, Math.max(this.chart.start, 0)), this.chart.duration);
-    this.resyncTo(target);
+    for (const scorer of this.scorers) scorer.resyncTo(target);
     this.audio.currentTime = target;
     if (this.video) this.video.currentTime = Math.max(0, target + this.chart.videoGap);
   }
 
-  /** Rebuild the scoring cursors for a clock reading `target`, without moving
-   *  the media: used both by seeking and by retuning a chart underneath a song
-   *  that is still playing. */
-  private resyncTo(target: number): void {
-    const beat = Math.floor(DETECTION_BEAT_OFFSET + this.chart.beatOf(target));
-    const lines = this.chart.lines;
-
-    // Which line we are landing in front of, decided on the clock rather than
-    // the detection beat: that beat is half a beat behind, so at a line's exact
-    // end it still reads as inside that line.
-    let landing = 0;
-    while (landing < lines.length && (lines[landing] as ChartLine).end <= target) landing += 1;
-
-    const snapshot = this.snapshots.get(landing);
-    if (landing < this.nextLineToSettle && snapshot) {
-      this.score = snapshot.score;
-      this.scoreGolden = snapshot.scoreGolden;
-      this.scoreLine = snapshot.scoreLine;
-      this.scoreAtLastLine = snapshot.scoreAtLastLine;
-      this.nextLineToSettle = snapshot.nextLineToSettle;
-      for (const index of [...this.snapshots.keys()]) {
-        if (index >= landing) this.snapshots.delete(index);
-      }
-    } else if (landing > this.nextLineToSettle) {
-      // Seeking forward past lines nobody sang: they settle earning nothing.
-      this.nextLineToSettle = landing;
-      this.scoreAtLastLine = this.score + this.scoreGolden;
-    }
-
-    // Never re-score the tail of a line we are landing after, or its points
-    // would be added a second time on top of the restored snapshot.
-    const previousEnd = landing > 0 ? (lines[landing - 1] as ChartLine).endBeat : beat;
-    const resumeBeat = Math.max(beat, previousEnd);
-
-    this.lastBeat = resumeBeat - 1;
-    this.lineBeingScored = -1;
-    this.noteCursor = 0;
-    while (this.noteCursor < this.notes.length
-      && (this.notes[this.noteCursor] as PositionedNote).beat
-        + (this.notes[this.noteCursor] as PositionedNote).duration <= resumeBeat) {
-      this.noteCursor += 1;
-    }
-    this.trail = this.trail.filter((point) => point.beat < resumeBeat);
-    this.trace = this.trace.filter((point) => point.beat < resumeBeat);
-  }
-
   /**
    * Swap in a chart whose gap has been nudged, without interrupting playback.
-   * The score is dropped: the beats already judged were judged against a
+   * Every score is dropped: the beats already judged were judged against a
    * different alignment, so keeping them would be meaningless.
    */
   retune(chart: Chart): void {
-    this.chart = chart;
-    this.notes = chart.lines.flatMap((line, lineIndex) =>
-      line.notes.map((note) => ({ ...note, lineIndex })));
-    this.scorableLines = Math.max(1, chart.lines.filter((l) => l.scoreValue > 0).length);
-    this.score = 0;
-    this.scoreGolden = 0;
-    this.scoreLine = 0;
-    this.scoreAtLastLine = 0;
-    this.nextLineToSettle = 0;
-    this.lineBeingScored = -1;
-    this.snapshots.clear();
-    this.trail = [];
-    this.trace = [];
-    this.resyncTo(this.audio.currentTime);
+    this.prepared = prepareChart(chart);
+    this.syllableCache.clear();
+    const at = this.audio.currentTime;
+    for (const scorer of this.scorers) scorer.retune(this.prepared, at);
   }
 
   /**
@@ -647,20 +426,16 @@ export class Game {
       ctx.fill();
     }
 
-    this.drawPitchTrace(ctx, map, line, barHeight);
-
-    for (const point of this.trail) {
-      if (point.tone === null) continue;
-      if (point.beat < line.startBeat || point.beat > line.endBeat) continue;
-      const x = map.x(point.beat);
-      const y = map.y(point.tone) - barHeight / 2;
-      ctx.fillStyle = point.hit ? '#4ade80' : 'rgba(248, 113, 113, 0.75)';
-      roundRect(ctx, x, y + barHeight * 0.18, Math.max(map.x(point.beat + 1) - x, 3),
-        barHeight * 0.64, barHeight * 0.3);
-      ctx.fill();
-    }
-
-    this.drawVoice(ctx, map, staff, line, now);
+    // Each singer's own pitch and their own hits, in their own colour. One
+    // staff, however many voices.
+    this.scorers.forEach((scorer, player) => {
+      const colours = coloursFor(player);
+      this.drawPitchTrace(ctx, map, line, barHeight, scorer.tracePoints, colours);
+      this.drawTrail(ctx, map, line, barHeight, scorer.trailPoints, colours, player);
+    });
+    this.scorers.forEach((scorer, player) => {
+      this.drawVoice(ctx, map, staff, line, now, scorer, coloursFor(player));
+    });
 
     // The same clock the scoring uses, so the cursor lines up with the trail.
     const beatNow = DETECTION_BEAT_OFFSET + this.chart.beatOf(now - this.settings.micDelay / 1000);
@@ -676,23 +451,54 @@ export class Game {
   }
 
   /**
-   * The singer's own pitch, as a continuous line. Each sample is folded into
-   * the octave of the note it belongs to — the same fold the scoring uses — so
-   * the line sits where the score says it is. Silence breaks the line rather
-   * than joining across it.
+   * The beats this singer was judged on: green where they hit, red where they
+   * missed. With more than one singer the blocks are split across the height of
+   * a row, so two people singing the same note do not hide each other.
+   */
+  private drawTrail(
+    ctx: CanvasRenderingContext2D,
+    map: StaffMap,
+    line: ChartLine,
+    barHeight: number,
+    trail: readonly TrailPoint[],
+    colours: PlayerColours,
+    player: number,
+  ): void {
+    const lanes = this.scorers.length;
+    const lane = barHeight * 0.64 / lanes;
+    const top = barHeight * 0.18 + lane * (player % lanes);
+    for (const point of trail) {
+      if (point.tone === null) continue;
+      if (point.beat < line.startBeat || point.beat > line.endBeat) continue;
+      const x = map.x(point.beat);
+      const y = map.y(point.tone) - barHeight / 2;
+      ctx.fillStyle = point.hit ? colours.hit : colours.miss;
+      roundRect(ctx, x, y + top, Math.max(map.x(point.beat + 1) - x, 3),
+        lane, Math.min(barHeight * 0.3, lane / 2));
+      ctx.fill();
+    }
+  }
+
+  /**
+   * One singer's pitch, as a continuous line. Each sample is folded into the
+   * octave of the note it belongs to — the same fold the scoring uses — so the
+   * line sits where the score says it is. Silence breaks the line rather than
+   * joining across it.
    */
   private drawPitchTrace(
     ctx: CanvasRenderingContext2D,
     map: StaffMap,
     line: ChartLine,
     barHeight: number,
+    trace: readonly TracePoint[],
+    colours: PlayerColours,
   ): void {
     const notes = line.notes;
     const centre = notes.length
       ? (Math.min(...notes.map((n) => n.tone)) + Math.max(...notes.map((n) => n.tone))) / 2
       : 0;
 
-    ctx.strokeStyle = 'rgba(125, 211, 252, 0.95)';
+    ctx.strokeStyle = colours.trace;
     ctx.lineWidth = Math.max(2, barHeight * 0.22);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -701,7 +507,7 @@ export class Game {
     let noteIndex = 0;
     let drawing = false;
     let previousTone: number | null = null;
-    for (const point of this.trace) {
+    for (const point of trace) {
       if (point.beat < line.startBeat || point.beat > line.endBeat) continue;
       if (point.tone === null) {
         drawing = false;
@@ -734,10 +540,10 @@ export class Game {
   }
 
   /**
-   * The singer's own voice, shown whether or not the song wants them to sing:
-   * a live marker with the note they are on, and — while nothing is being
-   * sung — the last few seconds of their pitch drawn freely across the staff.
-   * This is what makes the gaps useful for finding a key or warming up.
+   * One singer's voice, shown whether or not the song wants them to sing: a
+   * live marker with the note they are on, and — while nothing is being sung —
+   * the last few seconds of their pitch drawn freely across the staff. This is
+   * what makes the gaps useful for finding a key or warming up.
    */
   private drawVoice(
     ctx: CanvasRenderingContext2D,
@@ -745,6 +551,8 @@ export class Game {
     staff: Rect,
     line: ChartLine,
     now: number,
+    scorer: Scorer,
+    colours: PlayerColours,
   ): void {
     const centre = (map.lo + map.hi) / 2;
     /** The sung pitch placed on the staff, octave-folded like the scoring. */
@@ -759,14 +567,14 @@ export class Game {
     // last FREE_WINDOW seconds ending at the right edge.
     if (now < line.start) {
       const from = now - FREE_WINDOW;
-      ctx.strokeStyle = 'rgba(125, 211, 252, 0.75)';
+      ctx.strokeStyle = colours.free;
       ctx.lineWidth = 2.5;
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
       ctx.beginPath();
       let drawing = false;
       let previous: number | null = null;
-      for (const point of this.trace) {
+      for (const point of scorer.tracePoints) {
         if (point.toneAbs === null) {
           drawing = false;
           previous = null;
@@ -787,14 +595,14 @@ export class Game {
       ctx.stroke();
     }
 
-    const heard = this.mic?.currentToneAbs?.() ?? -1;
+    const heard = scorer.mic?.currentToneAbs?.() ?? -1;
     if (heard < 0) return;
 
     const y = map.y(place(heard));
     const x = staff.x + staff.w;
 
     // A tab on the right edge, at the pitch being sung, labelled with the note.
-    ctx.fillStyle = 'rgba(125, 211, 252, 0.95)';
+    ctx.fillStyle = colours.trace;
     ctx.beginPath();
     ctx.moveTo(x + 4, y);
     ctx.lineTo(x + 14, y - 8);
@@ -814,7 +622,7 @@ export class Game {
     roundRect(ctx, boxX, y - 13, width + 16, 26, 13);
     ctx.fillStyle = 'rgba(10, 12, 20, 0.8)';
     ctx.fill();
-    ctx.fillStyle = '#7dd3fc';
+    ctx.fillStyle = colours.label;
     ctx.fillText(label, boxX + 8, y);
   }
 
@@ -866,17 +674,23 @@ export class Game {
   }
 
   private drawHud(ctx: CanvasRenderingContext2D, w: number, h: number, now: number): void {
-    const fresh = performance.now() - this.lastHitAt < 160;
-    ctx.font = `800 ${Math.round(h * 0.075)}px system-ui, -apple-system, sans-serif`;
     ctx.textAlign = 'right';
-    ctx.fillStyle = fresh ? '#4ade80' : '#ffffff';
-    ctx.fillText(String(this.total), w - h * 0.04, h * 0.1);
-    ctx.font = `500 ${Math.round(h * 0.026)}px system-ui, -apple-system, sans-serif`;
-    ctx.fillStyle = 'rgba(255,255,255,0.6)';
-    // Nothing to judge yet: a label before the first notes is just noise.
-    if (this.maxScoreSoFar() >= MIN_JUDGED) {
-      ctx.fillText(ratingFor(this.pace), w - h * 0.04, h * 0.165);
-    }
+    const right = w - h * 0.04;
+
+    // One readout per singer, stacked. With one singer this is exactly where
+    // the single score has always been.
+    this.scorers.forEach((scorer, player) => {
+      const top = h * (0.1 + player * 0.115);
+      const fresh = performance.now() - scorer.lastHitAt < 160;
+      ctx.font = `800 ${Math.round(h * 0.075)}px system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = fresh ? coloursFor(player).hit : '#ffffff';
+      ctx.fillText(String(scorer.total), right, top);
+      ctx.font = `500 ${Math.round(h * 0.026)}px system-ui, -apple-system, sans-serif`;
+      ctx.fillStyle = 'rgba(255,255,255,0.6)';
+      // Nothing to judge yet: a label before the first notes is just noise.
+      const rating = scorer.ratingSoFar;
+      if (rating !== null) ctx.fillText(rating, right, top + h * 0.065);
+    });
     ctx.textAlign = 'left';
 
     const progress = Math.min(now / Math.max(this.chart.duration, 1), 1);
@@ -898,20 +712,6 @@ interface StaffMap {
   /** Lowest and highest chart tone the staff shows. */
   lo: number;
   hi: number;
-}
-
-/**
- * Everything the scoring carries forward, as it stood just before a line's
- * first beat. The settle pointer belongs here too: a line's bonus is awarded
- * after its last beat, which can land in the same frame as the next line's
- * first, so restoring points without it would discard a bonus already earned.
- */
-interface ScoreSnapshot {
-  score: number;
-  scoreGolden: number;
-  scoreLine: number;
-  scoreAtLastLine: number;
-  nextLineToSettle: number;
 }
 
 /**

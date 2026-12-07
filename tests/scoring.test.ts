@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseChart } from '../src/parser';
 import { DETECTION_BEAT_OFFSET, Game, MAX_SONG_SCORE, noteName, ratingFor } from '../src/game';
-import type { Chart, Difficulty, Note, Playback } from '../src/types';
+import type { Scorer } from '../src/game';
+import type { Chart, Difficulty, Note, Playback, SongResult } from '../src/types';
 
 const LIBRARY = process.env.SONGS ?? join(homedir(), 'songs');
 const SONGS = ['ABBA - Dancing Queen', 'Nirvana - Smells Like Teen Spirit'];
@@ -41,9 +42,13 @@ interface Harness {
   advanceTo(until: number, stepSeconds?: number): void;
 }
 
-function harness(
+/** One synthetic voice: the pitch class it is singing at a given moment. */
+type Singer = (time: number) => number;
+
+/** A game with one microphone per singer, all on the one song. */
+function harnessFor(
   chart: Chart,
-  singer: (time: number) => number,
+  singers: Singer[],
   difficulty: Difficulty = 1,
   maxCatchupBeats?: number,
 ): Harness {
@@ -53,7 +58,7 @@ function harness(
     chart,
     audio,
     video: null,
-    mic: { currentTone: () => singer(audio.currentTime) },
+    mics: singers.map((singer) => ({ currentTone: () => singer(audio.currentTime) })),
     settings: { micDelay: 0, difficulty },
     onFinish: () => {},
     ...(maxCatchupBeats === undefined ? {} : { maxCatchupBeats }),
@@ -69,6 +74,15 @@ function harness(
       }
     },
   };
+}
+
+function harness(
+  chart: Chart,
+  singer: Singer,
+  difficulty: Difficulty = 1,
+  maxCatchupBeats?: number,
+): Harness {
+  return harnessFor(chart, [singer], difficulty, maxCatchupBeats);
 }
 
 function run(
@@ -383,6 +397,102 @@ describe.each(SONGS)('rating mid-song in %s', (folder) => {
     h.advanceTo(chart.duration + 1);
     expect(early).toBe(0);
     expect(h.game.pace).toBeGreaterThan(early);
+  });
+});
+
+describe.each(SONGS)('two singers in %s', (folder) => {
+  const chart = loadChart(folder);
+  const line = (i: number) => chart.lines[i] as (typeof chart.lines)[number];
+  const scorerOf = (game: Game, player: number) => game.singers[player] as Scorer;
+  const bothPerfect = (): Singer[] => [perfectSinger(chart), perfectSinger(chart)];
+
+  /** Sing the whole song with everyone's scores settled, as the engine does. */
+  const singThrough = (singers: Singer[], difficulty: Difficulty = 1): Harness => {
+    const h = harnessFor(chart, singers, difficulty);
+    h.advanceTo(chart.duration + 0.5);
+    h.game.settleRemainingLines();
+    return h;
+  };
+
+  it('scores each voice on its own', () => {
+    const h = singThrough([perfectSinger(chart), () => -1]);
+    const [first, second] = h.game.results() as [SongResult, SongResult];
+    expect(h.game.players).toBe(2);
+    expect(first.total).toBe(10_000);
+    expect(second.total).toBe(0);
+  });
+
+  it('judges a voice the same whether it sings alone or beside another', () => {
+    // The whole risk of holding the scorers in one object: one singer's
+    // cursors, snapshots or trail leaking into the next one's score.
+    const alone = run(chart, perfectSinger(chart)).result();
+    const together = singThrough([perfectSinger(chart), offBy(chart, 2)]);
+    expect(scorerOf(together.game, 0).result()).toEqual(alone);
+    expect(scorerOf(together.game, 1).total).toBe(0);   // 2 semitones out, medium
+  });
+
+  it('still answers as player 1 for the single-player callers', () => {
+    const h = singThrough([perfectSinger(chart), () => -1]);
+    expect(h.game.total).toBe(scorerOf(h.game, 0).total);
+    expect(h.game.pace).toBe(scorerOf(h.game, 0).pace);
+    expect(h.game.result()).toEqual(scorerOf(h.game, 0).result());
+    expect(h.game.results()).toHaveLength(2);
+  });
+
+  it('gives every singer their points back on a rewind', () => {
+    const straight = harnessFor(chart, bothPerfect());
+    straight.advanceTo(line(1).end + 0.2);
+    const expected = straight.game.results();
+
+    const replayed = harnessFor(chart, bothPerfect());
+    replayed.advanceTo(line(1).end + 0.2);
+    replayed.game.rewind();                      // back to the second line
+    replayed.game.singers.forEach((scorer, player) => {
+      expect(scorer.total, `player ${player + 1} kept the rewound line's points`)
+        .toBeLessThan((expected[player] as SongResult).total);
+    });
+    replayed.advanceTo(line(1).end + 0.2);       // and both sing it again
+    expect(replayed.game.results()).toEqual(expected);
+  });
+
+  it('skips a gap for everyone at once', () => {
+    // If a seek resynced only player 1, player 2 would come back with their
+    // cursors still in the intro and catch up under the catch-up bound, which
+    // scores a different song. Two identical singers must stay identical
+    // across a skip.
+    const h = harnessFor(chart, bothPerfect());
+    h.advanceTo(0.5);
+    expect(h.game.skipGap()).toBe(true);
+    h.advanceTo(line(0).end + 0.2);
+    const [first, second] = h.game.results() as [SongResult, SongResult];
+    expect(second).toEqual(first);
+    expect(first.total).toBeGreaterThan(0);
+    expect(scorerOf(h.game, 1).pace).toBe(scorerOf(h.game, 0).pace);
+  });
+
+  it('drops every score when the chart is retuned underneath them', () => {
+    const h = harnessFor(chart, bothPerfect());
+    h.advanceTo(line(1).end + 0.2);
+    for (const scorer of h.game.singers) expect(scorer.total).toBeGreaterThan(0);
+    const playhead = h.audio.currentTime;
+
+    h.game.retune(parseChart(chartText(folder), 120));
+    expect(h.audio.currentTime).toBe(playhead);
+    for (const scorer of h.game.singers) expect(scorer.total).toBe(0);
+  });
+
+  it('swaps one singer\'s microphone and leaves the other singing', () => {
+    const h = harnessFor(chart, bothPerfect());
+    h.advanceTo(line(1).end + 0.2);
+    const before = h.game.results() as [SongResult, SongResult];
+    expect(before[1].total).toBeGreaterThan(0);
+
+    h.game.setMic(null, 1);                      // player 2's mic unplugged
+    expect(scorerOf(h.game, 1).mic).toBe(null);
+    h.advanceTo(line(3).end + 0.2);
+    const after = h.game.results() as [SongResult, SongResult];
+    expect(after[0].total).toBeGreaterThan(before[0].total);
+    expect(after[1].notes + after[1].golden).toBe(before[1].notes + before[1].golden);
   });
 });
 

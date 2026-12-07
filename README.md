@@ -193,7 +193,8 @@ against the `.mp3`, which is what UltraStar does too.
     src/parser.ts               UltraStar .txt chart parser
     src/pitch-processor.ts      AudioWorklet pitch detector (CAMDF)
     src/mic.ts                  getUserMedia + worklet plumbing
-    src/game.ts                 clock, scoring, canvas rendering
+    src/scorer.ts               one singer's scoring; a Game holds one per player
+    src/game.ts                 clock, media, canvas rendering
     src/main.ts                 song browser, settings, screens
     scripts/scan_songs.py       library -> public/songs.json (read only)
     scripts/deploy.sh           build + rsync to the server

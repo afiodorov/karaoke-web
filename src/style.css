@@ -223,6 +223,19 @@ button:hover { filter: brightness(1.15); }
 .breakdown { margin: 0 auto 26px; color: var(--muted); font-size: 14px; border-spacing: 18px 4px; }
 .breakdown td:last-child { color: var(--text); text-align: right; font-variant-numeric: tabular-nums; }
 .row { display: flex; gap: 12px; justify-content: center; }
+/* Why a column has no score: practice mode, or a microphone that never
+   opened. It replaces the breakdown rather than sitting under it, because
+   three zeroes are not a breakdown of anything. */
+.result-note { color: var(--muted); font-size: 13px; margin: 0 auto 24px; max-width: 230px; }
+.result-note[hidden] { display: none; }
+.result-keys { color: var(--muted); font-size: 12px; margin: 16px 0 0; opacity: 0.7; }
+.breakdown[hidden] { display: none; }
+
+/* Every button says where the keyboard is. The song cards opt out of this —
+   `.selected` is their ring, and it is louder — but nothing else did, which
+   left the result screen's buttons unmarked just as Enter started reaching
+   them. */
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* One column per singer. With one singer the grid has one column and the card
    looks exactly as it did; with two they sit side by side, and on a narrow

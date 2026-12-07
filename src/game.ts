@@ -40,6 +40,13 @@ const MIN_SKIPPABLE_GAP = 4;
  * known. This used to be where the whole song ended.
  */
 const OUTRO_GRACE = 1.5;
+/**
+ * What stands in for a score when nobody is listening to that singer —
+ * practice mode, or a microphone that never opened. A zero with "Tone Deaf"
+ * under it is the app blaming the singer for its own deafness.
+ */
+const NOT_SCORING = 'not scoring';
+const NO_SCORE = '–';
 
 /**
  * One singer's colours. Player 1 keeps exactly the single-player palette, so
@@ -578,8 +585,11 @@ export class Game {
 
     ctx.textAlign = 'right';
     const right = staff.x + staff.w;
-    // Nothing to judge yet: a label before the first notes is just noise.
-    const rating = scorer.ratingSoFar;
+    // Nobody is hearing this singer, so there is no score to show and no
+    // rating to give them. Nothing to judge yet gets the same silence: a label
+    // before the first notes is just noise.
+    const silent = scorer.mic === null;
+    const rating = silent ? NOT_SCORING : scorer.ratingSoFar;
     let used = 0;
     if (rating !== null) {
       ctx.font = `500 ${Math.round(h * 0.022)}px system-ui, -apple-system, sans-serif`;
@@ -589,10 +599,10 @@ export class Game {
     }
     // The same flash the solo score gives on a hit, so a singer can see their
     // own number answer them without reading it.
-    const fresh = performance.now() - scorer.lastHitAt < 160;
+    const fresh = !silent && performance.now() - scorer.lastHitAt < 160;
     ctx.font = `700 ${Math.round(h * 0.034)}px system-ui, -apple-system, sans-serif`;
-    ctx.fillStyle = fresh ? colours.hit : '#ffffff';
-    ctx.fillText(String(scorer.total), right - used, y);
+    ctx.fillStyle = fresh ? colours.hit : silent ? 'rgba(255,255,255,0.35)' : '#ffffff';
+    ctx.fillText(silent ? NO_SCORE : String(scorer.total), right - used, y);
     ctx.textAlign = 'left';
   }
 
@@ -846,13 +856,31 @@ export class Game {
     const line = this.chart.lines[lineIndex];
     if (!line) return;
     const next = this.chart.lines[lineIndex + 1];
-    const fontSize = Math.round(h * 0.062);
+    const nominal = Math.round(h * 0.062);
+    let fontSize = nominal;
     ctx.textBaseline = 'middle';
 
     const syllables = displaySyllables(line, lineIndex, this.syllableCache);
-    ctx.font = `700 ${fontSize}px system-ui, -apple-system, sans-serif`;
-    const widths = syllables.map((syllable) => ctx.measureText(syllable.text).width);
-    let x = (w - widths.reduce((a, b) => a + b, 0)) / 2;
+    const lyricFont = (size: number): string =>
+      `700 ${size}px system-ui, -apple-system, sans-serif`;
+    ctx.font = lyricFont(fontSize);
+    let widths = syllables.map((syllable) => ctx.measureText(syllable.text).width);
+    let total = widths.reduce((a, b) => a + b, 0);
+
+    // Scale a long line down until it fits. The nominal size comes off the
+    // *height*, so a wordy line — a fast Spanish verse, a rap — ran off both
+    // edges of a wide screen and off most of a narrow one: x went negative and
+    // the first and last words were drawn outside the canvas, which are
+    // exactly the words the singer needs. A complete small line beats a big
+    // one with its ends cut off, so there is no floor on this.
+    const fits = w * 0.92;
+    if (total > fits) {
+      fontSize = Math.max(8, Math.floor(fontSize * (fits / total)));
+      ctx.font = lyricFont(fontSize);
+      widths = syllables.map((syllable) => ctx.measureText(syllable.text).width);
+      total = widths.reduce((a, b) => a + b, 0);
+    }
+    let x = (w - total) / 2;
     const y = h * 0.78;
     const beatNow = this.chart.beatOf(now);
 
@@ -870,10 +898,17 @@ export class Game {
     });
 
     if (next) {
-      ctx.font = `500 ${Math.round(fontSize * 0.62)}px system-ui, -apple-system, sans-serif`;
+      // The nominal size, not the current line's: how long *this* line is says
+      // nothing about the next one, and maxWidth below fits it either way.
+      ctx.font = `500 ${Math.round(nominal * 0.62)}px system-ui, -apple-system, sans-serif`;
       ctx.fillStyle = 'rgba(255,255,255,0.4)';
       ctx.textAlign = 'center';
-      ctx.fillText(next.notes.map((note) => note.text.replace(/~/g, '')).join(''), w / 2, h * 0.88);
+      ctx.fillText(
+        next.notes.map((note) => note.text.replace(/~/g, '')).join(''),
+        w / 2,
+        h * 0.88,
+        w * 0.92,          // a long next line is squeezed rather than cut
+      );
       ctx.textAlign = 'left';
     }
 
@@ -922,15 +957,18 @@ export class Game {
       const right = w - h * 0.04;
       const top = h * 0.1;
       ctx.textAlign = 'right';
-      const fresh = performance.now() - solo.lastHitAt < 160;
+      const silent = solo.mic === null;
+      const fresh = !silent && performance.now() - solo.lastHitAt < 160;
       ctx.font = `800 ${Math.round(h * 0.075)}px system-ui, -apple-system, sans-serif`;
-      ctx.fillStyle = fresh ? coloursFor(0).hit : '#ffffff';
-      ctx.fillText(String(solo.total), right, top);
+      ctx.fillStyle = fresh ? coloursFor(0).hit : silent ? 'rgba(255,255,255,0.35)' : '#ffffff';
+      ctx.fillText(silent ? NO_SCORE : String(solo.total), right, top);
 
       ctx.font = `500 ${Math.round(h * 0.026)}px system-ui, -apple-system, sans-serif`;
       ctx.fillStyle = 'rgba(255,255,255,0.6)';
-      // Nothing to judge yet: a label before the first notes is just noise.
-      const rating = solo.ratingSoFar;
+      // Practice, or a microphone that never opened: say so rather than
+      // handing out a rating for singing nobody heard. Nothing to judge yet
+      // gets the same silence — a label before the first notes is noise.
+      const rating = silent ? NOT_SCORING : solo.ratingSoFar;
       if (rating !== null) ctx.fillText(rating, right, top + h * 0.065);
       ctx.textAlign = 'left';
     }

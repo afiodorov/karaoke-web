@@ -41,7 +41,7 @@
   <div class="scrim"></div>
   <canvas id="stage"></canvas>
   <div class="sing-head">
-    <button id="quit" class="ghost">&larr; Back</button>
+    <button id="quit" class="ghost">Finish</button>
     <span id="now-playing"></span>
     <span class="hints">&larr; &rarr; skip &middot; &lt; &gt; a minute &middot; Space pause &middot; S settings &middot; F full screen &middot; Esc finish</span>
     <span id="mic-state" class="mic-state"></span>
@@ -59,7 +59,8 @@
         <p id="result-who" class="who" hidden>Singer 1</p>
         <p id="result-rating" class="rating"></p>
         <p id="result-total" class="total"></p>
-        <table class="breakdown">
+        <p id="result-note" class="result-note" hidden></p>
+        <table id="result-breakdown" class="breakdown">
           <tr><td>Notes</td><td id="result-notes"></td></tr>
           <tr><td>Golden notes</td><td id="result-golden"></td></tr>
           <tr><td>Line bonus</td><td id="result-line"></td></tr>
@@ -69,7 +70,8 @@
         <p id="result-who-2" class="who">Singer 2</p>
         <p id="result-rating-2" class="rating"></p>
         <p id="result-total-2" class="total"></p>
-        <table class="breakdown">
+        <p id="result-note-2" class="result-note" hidden></p>
+        <table id="result-breakdown-2" class="breakdown">
           <tr><td>Notes</td><td id="result-notes-2"></td></tr>
           <tr><td>Golden notes</td><td id="result-golden-2"></td></tr>
           <tr><td>Line bonus</td><td id="result-line-2"></td></tr>
@@ -80,6 +82,7 @@
       <button id="again" class="primary">Sing again</button>
       <button id="to-list" class="ghost">Pick another song</button>
     </div>
+    <p class="result-keys">Enter sings it again &middot; Esc picks another song</p>
   </div>
 </section>
 

@@ -109,6 +109,15 @@ Superstar, Ultrastar.
 - Nothing is drawn when no pitch is detected at all. If the blue line is
   missing while you sing, the microphone is not reaching the app — check that
   practice mode is off, then lower the noise gate.
+- **When nobody is listening to you the score says so**: in practice mode, or
+  when a microphone never opened, the score reads `–` and the rating reads
+  "not scoring" rather than handing out a 0 and "Tone Deaf" for singing the app
+  could not hear. The result card says which of the two it was, and there is no
+  winner in a two-singer song unless both were actually heard.
+- **Long lines are scaled to fit the screen.** The lyric size comes off the
+  height, so a wordy line used to run off both edges — the first and last words
+  drawn outside the canvas. A complete small line beats a big one with its ends
+  missing.
 
 A line keeps the staff until it has actually finished, plus the microphone
 delay, so your own line never disappears mid-phrase.
@@ -142,6 +151,14 @@ header is for.
 | S | open Settings without stopping the song — changing microphone takes effect at once |
 | F | full screen on or off (works on the song list too) |
 | Esc | stop singing and show the score so far; again to the song list. After the last word it is not "stopped early" — the song was finished |
+
+**Finish** on screen does exactly what Esc does. It used to say "Back" and
+throw the run away without a word, which meant the only touch target on the
+sing screen lost you a score the keyboard would have kept.
+
+On the result screen, **Enter** sings it again and **Esc** goes back to the
+list. Enter works from across the room because "Sing again" takes the focus
+when the card appears.
 
 (On the song list the arrows have their own job — see **Picking a song**.)
 

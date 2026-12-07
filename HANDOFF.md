@@ -47,6 +47,11 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   `deviceId: {exact: 'default'}` overrides its remembered per-site choice;
   `ideal` loses. Browsers without that pseudo-device reject `exact`, hence the
   fallback in `Mic.systemDefault`.
+- **A singer with no microphone is never scored or rated.** `scorer.mic ===
+  null` covers both practice mode and a microphone that failed to open, and the
+  canvas draws `–` and "not scoring" for them instead of a number and a
+  rating. `showResult` has to read who was heard *before* `stopMics()` clears
+  `micAttempts`, or every column looks unheard.
 - **One staff per singer, and the score lives on it.** `staffRects` lays them
   out; a solo singer keeps the historical rect and the big corner score, and
   tests pin both. This supersedes the earlier "every score stays exactly where

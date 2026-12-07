@@ -935,6 +935,11 @@ const number = (value: number): string => value.toLocaleString('en-US');
 
 function showResult(results: SongResult[], stoppedEarly = false): void {
   game = null;
+  // Who was actually being heard, read before `stopMics` forgets. A singer in
+  // practice mode, or one whose microphone never opened, scored nothing
+  // because nothing reached the app — and a card reading "Tone Deaf / 0" for
+  // that is the app blaming them for its own deafness.
+  const heard = results.map((_, player) => micAttempts[player]?.mic != null);
   stopMics();
   const first = results[0];
   if (!first) return;
@@ -950,30 +955,51 @@ function showResult(results: SongResult[], stoppedEarly = false): void {
   // has given a name still gets to see it.
   element('result-who').hidden = second === undefined && chosenName(0) === '';
   element('result-player-2').hidden = second === undefined;
-  fillResultColumn(0, first);
-  if (second) fillResultColumn(1, second);
-  showWinner(results);
+  fillResultColumn(0, first, heard[0] !== false);
+  if (second) fillResultColumn(1, second, heard[1] !== false);
+  showWinner(results, heard);
   showScreen('result');
+  // The room shouts "again!" and the person holding the microphone is three
+  // metres from the laptop: Enter has to do something.
+  element('again').focus();
 }
 
-function fillResultColumn(player: number, result: SongResult): void {
+function fillResultColumn(player: number, result: SongResult, heard: boolean): void {
   const suffix = player === 0 ? '' : '-2';
   const who = element(`result-who${suffix}`);
   who.textContent = singerName(player);
   // The same colour the canvas drew them in, so the columns and the staff
   // agree about who is who.
   who.style.color = playerColour(player);
-  element(`result-rating${suffix}`).textContent = result.rating;
-  element(`result-total${suffix}`).textContent = number(result.total);
+
+  // Nobody heard this singer: no rating, no total, and no breakdown — three
+  // zeroes are not a breakdown of anything. Just what happened, and what to
+  // do about it.
+  const note = element(`result-note${suffix}`);
+  note.hidden = heard;
+  element(`result-breakdown${suffix}`).hidden = !heard;
+  element(`result-rating${suffix}`).textContent = heard
+    ? result.rating
+    : (settings.practice ? 'Practice run' : 'Not heard');
+  element(`result-total${suffix}`).textContent = heard ? number(result.total) : '–';
+  if (!heard) {
+    note.textContent = settings.practice
+      ? 'Practice mode was on, so nothing was scored.'
+      : `${singerName(player)}'s microphone was not working. Press S to pick another.`;
+    return;
+  }
   element(`result-notes${suffix}`).textContent = number(result.notes);
   element(`result-golden${suffix}`).textContent = number(result.golden);
   element(`result-line${suffix}`).textContent = number(result.lineBonus);
 }
 
-function showWinner(results: SongResult[]): void {
+function showWinner(results: SongResult[], heard: boolean[]): void {
   const banner = element('result-winner');
-  banner.hidden = results.length < 2;
-  if (results.length < 2) return;
+  // "Dad wins by 4,210" against somebody whose microphone was dead is not a
+  // result, so there is no winner unless everyone was actually heard.
+  const contested = results.length >= 2 && heard.every((yes) => yes);
+  banner.hidden = !contested;
+  if (!contested) return;
 
   const ranked = results
     .map((result, player) => ({ player, total: result.total }))
@@ -1337,7 +1363,17 @@ async function main(): Promise<void> {
     searchTerm = (event.target as HTMLInputElement).value.trim().toLowerCase();
     renderGrid();
   });
-  element('quit').addEventListener('click', () => { stopSong(); showScreen('browse'); });
+  // The one touch target on the sing screen used to discard the run with no
+  // card and no warning, while Esc — the keyboard's way of saying the same
+  // thing — showed the score. Now they agree. "Pick another song" on the
+  // result card is how you leave without singing again.
+  element('quit').addEventListener('click', () => {
+    if (game) endSongEarly();
+    else {                             // pressed while the song was loading
+      stopSong();
+      showScreen('browse');
+    }
+  });
   element('again').addEventListener('click', () => { if (currentSong) void startSong(currentSong); });
   element('to-list').addEventListener('click', () => { stopSong(); showScreen('browse'); });
 
@@ -1355,6 +1391,14 @@ async function main(): Promise<void> {
 
     const singing = element('sing').classList.contains('active');
     const onResult = element('result').classList.contains('active');
+    // Sing again, from where the singer is standing. Enter on a focused
+    // button is the browser's own job, so this is for a result screen whose
+    // focus has gone elsewhere.
+    if (onResult && event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
+      event.preventDefault();
+      if (currentSong) void startSong(currentSong);
+      return;
+    }
     if (event.key === 'Escape') {
       if (singing && game) endSongEarly();   // show what was scored first
       else if (singing || onResult) {

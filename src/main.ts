@@ -52,6 +52,8 @@ function applyPhoneDefaults(loaded: Settings): Settings {
 }
 
 const settings = applyPhoneDefaults(loadSettings());
+document.documentElement.classList.toggle('phone', isPhone);
+document.documentElement.classList.toggle('touch', isTouch);
 const saveSettings = (): void => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
 
 /** What to tell someone to do to reach Settings: a key, or a button. */
@@ -2304,7 +2306,10 @@ function syncTouchControls(): void {
   }
   const action = current && !current.paused && !dialogOpen ? current.skipAction() : null;
   skip.hidden = action === null;
-  if (action) skip.textContent = action === 'score' ? 'Show my score ›' : 'Skip ahead ›';
+  if (action) {
+    skip.textContent = action.kind === 'score' ? 'Show my score ›'
+      : `Starts in ${Math.ceil(action.until)}s · Skip ›`;
+  }
 }
 
 /**
@@ -2628,12 +2633,15 @@ async function main(): Promise<void> {
     }
   });
   element('again').addEventListener('click', () => { if (currentSong) void startSong(currentSong); });
-  // The only touch target on the sing screen was Finish, so a phone singer
-  // could not pause at all. Tapping the picture is what a video player does.
+  // Tapping the picture pauses, the way a video player does — with a mouse.
+  // On a touch screen a hand or a cheek brushing the phone did the same, so
+  // there it is the Pause button, and the pause panel's Carry on.
   element('stage').addEventListener('click', () => {
+    if (isTouch) return;
     game?.togglePause();
     showHints();
   });
+  element('touch-pause-btn').addEventListener('click', () => game?.pause());
   element('to-list').addEventListener('click', () => { stopSong(); showScreen('browse'); });
 
   // The touch screen's keys (see syncTouchControls).
@@ -2645,6 +2653,20 @@ async function main(): Promise<void> {
   });
   element('tp-vocals').addEventListener('click', () => { void toggleVocals(); });
   element('tp-settings').addEventListener('click', openSettings);
+  // Android has full screen; an iPhone has none (Add to Home Screen instead).
+  const fullscreen = element<HTMLButtonElement>('tp-fullscreen');
+  fullscreen.hidden = !document.fullscreenEnabled;
+  fullscreen.addEventListener('click', () => {
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+    else void document.documentElement.requestFullscreen().catch(() => {});
+  });
+  document.addEventListener('fullscreenchange', () => {
+    fullscreen.textContent = document.fullscreenElement ? 'Leave full screen' : 'Full screen';
+  });
+  element('preview-sing').addEventListener('click', startSelected);
+  element('show-advanced').addEventListener('click', () => {
+    element('settings').classList.add('show-advanced');
+  });
   element('tp-finish').addEventListener('click', () => { if (game) endSongEarly(); });
   element('skip').addEventListener('click', () => {
     if (!game || switchingTrack === game) return;

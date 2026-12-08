@@ -359,11 +359,11 @@ export class Game {
    * show the score once the words are done ('score'), or nothing. The same
    * rules as the right arrow, for the touch screen that has none.
    */
-  skipAction(): 'gap' | 'score' | null {
+  skipAction(): { kind: 'gap' | 'score'; until: number } | null {
     const now = this.audio.currentTime;
-    if (this.pastLastLine(now)) return 'score';
+    if (this.pastLastLine(now)) return { kind: 'score', until: 0 };
     const target = this.skippable(now);
-    return target && target.until >= 2.5 ? 'gap' : null;
+    return target && target.until >= 2.5 ? { kind: 'gap', until: target.until } : null;
   }
 
   /**
@@ -731,8 +731,9 @@ export class Game {
    */
   private drawGapWait(ctx: CanvasRenderingContext2D, w: number, h: number, now: number): void {
     const target = this.skippable(now);
-    // Under 2.5 s the countdown dots take over, and they say it better.
-    if (!target || target.until < 2.5) return;
+    // Under 2.5 s the countdown dots take over, and they say it better. On a
+    // touch screen the page's Skip button stands here and says it instead.
+    if (!target || target.until < 2.5 || this.touch) return;
     ctx.textAlign = 'center';
     ctx.font = `500 ${Math.round(h * 0.026)}px system-ui, -apple-system, sans-serif`;
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
@@ -1277,15 +1278,21 @@ export class Game {
     if (next) {
       // The nominal size, not the current line's: how long *this* line is says
       // nothing about the next one, and maxWidth below fits it either way.
-      ctx.font = `500 ${Math.round(nominal * 0.62)}px system-ui, -apple-system, sans-serif`;
+      const nextText = next.notes.map((note) => note.text.replace(/~/g, '')).join('');
+      let nextSize = Math.round(nominal * 0.62);
+      const nextFont = (size: number): string =>
+        `500 ${size}px system-ui, -apple-system, sans-serif`;
+      ctx.font = nextFont(nextSize);
+      // Smaller, the way the current line is, rather than squeezed sideways
+      // by maxWidth: on a phone in portrait that left letters overlapping.
+      const nextWidth = ctx.measureText(nextText).width;
+      if (nextWidth > w * 0.92) {
+        nextSize = Math.max(8, Math.floor(nextSize * (w * 0.92 / nextWidth)));
+        ctx.font = nextFont(nextSize);
+      }
       ctx.fillStyle = 'rgba(255,255,255,0.4)';
       ctx.textAlign = 'center';
-      ctx.fillText(
-        next.notes.map((note) => note.text.replace(/~/g, '')).join(''),
-        w / 2,
-        h * 0.88,
-        w * 0.92,          // a long next line is squeezed rather than cut
-      );
+      ctx.fillText(nextText, w / 2, h * 0.88, w * 0.92);
       ctx.textAlign = 'left';
     }
 

@@ -3,6 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Add to Home Screen opens it as an app, without the browser's bars: the
+     nearest an iPhone gets to full screen, which Safari has no API for. -->
+<link rel="manifest" href="manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Sing">
+<meta name="theme-color" content="#0b0d1a">
 <title>Sing</title>
 </head>
 <body>
@@ -56,6 +65,7 @@
       aria-label="No vocals"
       title="Hear it — and sing it — without the vocals (Shift+M)" hidden><span class="no-vocals-icon" aria-hidden="true"></span><span class="label"></span></button>
     <span id="preview-hint" class="preview-hint">Enter to sing &middot; Space to hush</span>
+    <button id="preview-sing" class="primary touch-only">Sing &#9654;</button>
   </div>
   <audio id="preview-audio"></audio>
 </section>
@@ -67,6 +77,7 @@
   <canvas id="stage"></canvas>
   <div class="sing-head">
     <button id="quit" class="ghost">Finish</button>
+    <button id="touch-pause-btn" class="ghost touch-only" aria-label="Pause">&#10074;&#10074;&ensp;Pause</button>
     <button id="sing-vocals" class="ghost vocals-toggle" aria-pressed="false"
       title="Take the vocals out, or put them back (M)" hidden><span class="no-vocals-icon" aria-hidden="true"></span><span class="label">No vocals</span></button>
     <span id="now-playing"></span>
@@ -80,6 +91,7 @@
     <button id="tp-back">&#8634;&ensp;Back a line</button>
     <button id="tp-vocals" hidden></button>
     <button id="tp-settings">Settings</button>
+    <button id="tp-fullscreen" hidden>Full screen</button>
     <button id="tp-finish">Finish &amp; see score</button>
   </div>
   <div id="loading" class="loading" hidden></div>
@@ -135,7 +147,7 @@
       <input id="singer-name" type="text" maxlength="16" placeholder="Singer 1"
              autocomplete="off" spellcheck="false">
     </label>
-    <label class="check">
+    <label class="check advanced">
       <input id="second-singer" type="checkbox">
       Second singer
       <small>A second microphone, scored on its own. Two people on one
@@ -144,7 +156,7 @@
       from where they join, and somebody leaving takes their score with
       them.</small>
     </label>
-    <div id="second-mic-row">
+    <div class="advanced" id="second-mic-row">
       <label>Second singer's microphone
         <select id="mic-device-2"></select>
         <small id="mic-clash" class="warn" hidden></small>
@@ -161,20 +173,20 @@
         <option value="2">Hard (exact)</option>
       </select>
     </label>
-    <label>Microphone delay: <output id="delay-out"></output>
+    <label class="advanced">Microphone delay: <output id="delay-out"></output>
       <input id="delay" type="range" min="0" max="500" step="5">
     </label>
-    <label>Noise gate: <output id="threshold-out"></output>
+    <label class="advanced">Noise gate: <output id="threshold-out"></output>
       <input id="threshold" type="range" min="0.01" max="0.3" step="0.01">
     </label>
-    <label>Hear yourself: <output id="monitor-out"></output>
+    <label class="advanced">Hear yourself: <output id="monitor-out"></output>
       <input id="monitor" type="range" min="0" max="1" step="0.05">
       <small>Your own voice back through the speakers, the way a karaoke
       machine does it. Off unless you are on headphones or your microphone is
       well away from the speakers — the two of them in one room will
       howl.</small>
     </label>
-    <div class="readout"><small id="monitor-state"></small></div>
+    <div class="readout advanced"><small id="monitor-state"></small></div>
     <label class="check">
       <input id="aec" type="checkbox">
       Cancel the backing track picked up by the mic
@@ -200,13 +212,14 @@
       <input id="practice" type="checkbox">
       Practice mode (no microphone, no scoring)
     </label>
-    <label class="check">
+    <label class="check advanced">
       <input id="tuning-on" type="checkbox">
       Chart tuning keys (advanced)
       <small>While singing: <b>T</b> taps the beat you just heard, <b>[</b> and
       <b>]</b> nudge the words 10 ms earlier or later (hold Shift for 100 ms),
       <b>\</b> restores the chart. Corrections are saved per song.</small>
     </label>
+    <button id="show-advanced" type="button" class="ghost phone-only">More settings…</button>
     <menu><button value="close" class="primary">Done</button></menu>
   </form>
 </dialog>

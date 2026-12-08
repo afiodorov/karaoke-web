@@ -507,9 +507,12 @@ body { touch-action: manipulation; }
 .touch-pause button[hidden] { display: none; }
 .touch-pause button:not(.primary) { background: rgba(20, 23, 44, 0.92); }
 .skip-btn {
+  /* Where the canvas says "starts in 12s": the lyrics are below it, and in
+     an intro or an outro the staff above it is empty. */
   position: absolute; z-index: 4;
-  right: 18px; bottom: calc(22px + env(safe-area-inset-bottom, 0px));
-  min-height: 48px; padding: 10px 20px; font-size: 16px; border-radius: 999px;
+  left: 50%; top: 70.5%; transform: translate(-50%, -50%);
+  min-height: 48px; padding: 10px 22px; font-size: 16px; border-radius: 999px;
+  white-space: nowrap;
 }
 .skip-btn[hidden] { display: none; }
 
@@ -528,6 +531,88 @@ body { touch-action: manipulation; }
   #search { flex: 1 1 100%; max-width: none; order: 2; font-size: 16px; }
   #open-settings, #open-library { margin-left: auto; }
   .filters { padding: 10px 14px 12px; }
-  .sing-head { padding: 12px 14px; gap: 10px; flex-wrap: wrap; }
+  /* Wrap before reaching the score, which the canvas draws top right. */
+  .sing-head { padding: 12px 14px; gap: 8px; flex-wrap: wrap; right: 22%; }
+  .sing-head button { padding: 8px 12px; font-size: 14px; }
   #now-playing { display: none; }
+}
+
+/* Buttons that exist only for touch screens, or only for phones. */
+.touch-only, .phone-only { display: none; }
+.touch .touch-only:not([hidden]) { display: inline-flex; align-items: center; justify-content: center; }
+.phone .phone-only:not([hidden]) { display: block; }
+#preview-sing { padding: 8px 18px; white-space: nowrap; }
+
+/* Settings on a phone: the everyday ones; the rest behind More settings.
+   Done stays in reach at the bottom of the dialog's own scroll. */
+.phone #settings:not(.show-advanced) .advanced { display: none; }
+.phone #settings.show-advanced #show-advanced { display: none; }
+.phone #settings menu {
+  position: sticky; bottom: -1px; margin: 16px -4px 0; padding: 12px 4px;
+  background: linear-gradient(transparent, #14172c 30%);
+}
+#show-advanced { width: 100%; margin-top: 8px; }
+
+@media (pointer: coarse) {
+  /* Fingers, not a mouse pointer: 44 px targets, 16 px text in fields (any
+     smaller and iOS zooms the page in when one is focused). */
+  button { min-height: 44px; }
+  .chip { min-height: 40px; padding: 8px 14px; }
+  .chip.icon { min-width: 44px; min-height: 44px; }
+  input, select, textarea { font-size: 16px; }
+  .voice select { min-height: 40px; }
+  input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--accent); }
+  input[type="range"] { height: 32px; }
+  .queued .drop { min-width: 36px; min-height: 36px; }
+}
+
+@media (max-width: 600px) {
+  /* Two songs a row rather than one screen-filling card. */
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px 10px 120px; }
+  /* The preview bar on two rows: the song's name over the buttons. */
+  .preview-bar {
+    flex-wrap: wrap; justify-content: center; row-gap: 8px;
+    border-radius: 18px; width: calc(100% - 20px); bottom: 10px;
+  }
+  .preview-song { flex: 1 1 calc(100% - 30px); text-align: center; }
+  .touch .preview-hint { display: none; }
+  /* The mic line under the buttons, short enough to clear the score. */
+  .mic-state { margin-left: 0; flex-basis: 100%; max-width: 100%;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+}
+
+/* The score card: never wider than the screen, and scrollable when the
+   screen is short (a phone on its side). */
+#result { overflow-y: auto; place-items: safe center; padding: 12px; }
+.result-card { min-width: 0; width: min(100%, 560px); }
+@media (max-width: 600px) {
+  .result-card { padding: 24px 18px; }
+  .total { font-size: 54px; }
+  .result-card .row { flex-wrap: wrap; }
+  .result-card .row button { flex: 1 1 100%; }
+}
+
+/* A phone on its side: the header scrolls away rather than taking half of
+   a 340 px screen. */
+@media (max-height: 500px) {
+  .top { position: static; }
+  /* Below the canvas's "Paused" and the song's name. */
+  .touch-pause { top: 62%; transform: translate(-50%, -50%);
+    grid-template-columns: 1fr 1fr; width: min(520px, calc(100% - 40px)); }
+  .touch-pause button { min-height: 44px; font-size: 15px; }
+  .sing-head { padding: 10px 14px; gap: 8px; }
+  .sing-head button { padding: 7px 12px; font-size: 14px; }
+  #now-playing { display: none; }
+  .mic-state { max-width: 32%; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; font-size: 13px; margin-right: 12%; }
+}
+.sing-head button { white-space: nowrap; }
+@media (max-height: 500px) {
+  /* The whole card on a phone on its side, buttons included. */
+  .result-card { padding: 14px 22px; }
+  .result-card .muted { margin-bottom: 4px; font-size: 14px; }
+  .rating { font-size: 22px; }
+  .total { font-size: 40px; margin: 0 0 6px; }
+  .breakdown { font-size: 13px; margin-bottom: 10px; border-spacing: 14px 1px; }
+  .result-best { margin-bottom: 8px; }
 }

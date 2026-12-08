@@ -76,6 +76,14 @@ const LEVEL_FULL = 0.5;
 const UNHEARD_SECONDS = 3;
 const NO_SCORE = '–';
 
+/** How far from the nearest line a moment has to be before whatever the
+ *  microphone hears there is certainly not singing. A held last note and an
+ *  early breath both land inside this margin. */
+const QUIET_EDGE = 1;
+
+/** Frames of that before the average is worth reporting — about a second. */
+const QUIET_FRAMES = 60;
+
 /**
  * One singer's colours. Player 1 keeps exactly the single-player palette, so
  * nothing changes on screen until a second microphone is in play.
@@ -182,6 +190,13 @@ export class Game {
   /** Song time at which each singer was last heard at all, for "not hearing
    *  you". Set in `update`, so it stops while the song is paused. */
   private readonly lastHeard: number[] = [];
+
+  /** How loud each microphone is while the chart says nobody is singing, and
+   *  how many frames that average covers. The backing track coming back in
+   *  through the speakers shows up here — but so does a noisy room, and only
+   *  a second measurement with the song paused tells the two apart. */
+  private readonly quietSum: number[] = [];
+  private readonly quietFrames: number[] = [];
 
   constructor(options: GameOptions) {
     this.canvas = options.canvas;
@@ -400,6 +415,15 @@ export class Game {
       }
     });
 
+    // What each microphone picks up when nobody is meant to be singing.
+    if (this.instrumental(now)) {
+      this.scorers.forEach((scorer, player) => {
+        if (!scorer.mic) return;
+        this.quietSum[player] = (this.quietSum[player] ?? 0) + (scorer.mic.volume ?? 0);
+        this.quietFrames[player] = (this.quietFrames[player] ?? 0) + 1;
+      });
+    }
+
     if (this.video) {
       // UScreenSingController.pas:317 — VideoGAP + position, not minus.
       const want = now + this.chart.videoGap;
@@ -438,6 +462,28 @@ export class Game {
     return true;
   }
 
+  /**
+   * A stretch of the song with no line running and none about to, a second
+   * clear of the nearest one either way: the intro, the solos, the outro.
+   */
+  private instrumental(now: number): boolean {
+    return !this.chart.lines.some(
+      (line) => now >= line.start - LEAD_IN - QUIET_EDGE && now <= line.end + QUIET_EDGE,
+    );
+  }
+
+  /**
+   * The average level this singer's microphone heard through those stretches,
+   * or null before enough of them have gone by to mean anything. Half of the
+   * answer to "is my microphone hearing the speakers"; Settings measures the
+   * other half with the song paused.
+   */
+  heardWhileQuiet(player: number): number | null {
+    const frames = this.quietFrames[player] ?? 0;
+    if (frames < QUIET_FRAMES) return null;
+    return (this.quietSum[player] ?? 0) / frames;
+  }
+
   /** Is a line being sung, or about to be? */
   private midLine(now: number): boolean {
     return this.chart.lines.some((line) => now >= line.start - LEAD_IN && now <= line.end);
@@ -461,6 +507,10 @@ export class Game {
   /** Swap one singer's microphone without interrupting the song. */
   setMic(mic: PitchSource | null, player = 0): void {
     this.scorers[player]?.setMic(mic);
+    // A different microphone — or the same one reopened with the echo
+    // canceller set the other way — is a different measurement.
+    this.quietSum[player] = 0;
+    this.quietFrames[player] = 0;
   }
 
   /** Rename a singer mid-song, so Settings takes effect while they watch. */
@@ -491,6 +541,10 @@ export class Game {
     if (player < 0 || player >= this.scorers.length) return false;
     this.scorers.splice(player, 1);
     this.names.splice(player, 1);
+    // Everything else kept per player moves up with them.
+    this.lastHeard.splice(player, 1);
+    this.quietSum.splice(player, 1);
+    this.quietFrames.splice(player, 1);
     return true;
   }
 

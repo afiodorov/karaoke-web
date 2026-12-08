@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { parseChart } from '../src/parser';
 import { DETECTION_BEAT_OFFSET, Game, MAX_SONG_SCORE, noteName, ratingFor } from '../src/game';
 import type { Scorer } from '../src/game';
-import type { Chart, Difficulty, Note, Playback, SongResult } from '../src/types';
+import type { Chart, Difficulty, Note, PitchSource, Playback, SongResult } from '../src/types';
 
 const LIBRARY = process.env.SONGS ?? join(homedir(), 'songs');
 // The charts these tests drive. Dropped when they are not on this machine, so
@@ -783,5 +783,81 @@ describe('where a song ends', () => {
     expect(audio.currentTime).toBeCloseTo(80, 9);
     game.jump(600);
     expect(audio.currentTime).toBeCloseTo(TRACK, 9);
+  });
+});
+
+describe('what the microphone hears when nobody is singing', () => {
+  // One line of two notes at 30 BPM: a beat is 0.5 s, so the words run from
+  // 0 s to 10 s and everything after that is instrumental.
+  const chart = parseChart(['#TITLE:Leak', '#BPM:30', '#GAP:0', ': 0 10 0 a ', ': 10 10 0 b ', '- 25', 'E'].join('\n'));
+
+  /** A microphone that is always picking up the same amount. */
+  function micAt(volume: number): PitchSource {
+    return { currentTone: () => -1, volume };
+  }
+
+  function gameWith(mics: PitchSource[]): { game: Game; audio: Playback & { currentTime: number } } {
+    const audio = fakeAudio(200);
+    const game = new Game({
+      canvas: null,
+      chart,
+      audio,
+      video: null,
+      mics,
+      settings: { micDelay: 0, difficulty: 1, threshold: 0.05 },
+      onFinish: () => {},
+    });
+    return { game, audio };
+  }
+
+  /** Hold the clock at one moment for a number of frames. */
+  function sit(game: Game, at: number, frames: number): void {
+    for (let i = 0; i < frames; i += 1) game.update(at);
+  }
+
+  it('says nothing until it has heard enough', () => {
+    const { game } = gameWith([micAt(0.2)]);
+    sit(game, 40, 10);
+    expect(game.heardWhileQuiet(0)).toBeNull();
+  });
+
+  it('averages the level through the instrumental stretches', () => {
+    const { game } = gameWith([micAt(0.2)]);
+    sit(game, 40, 120);
+    expect(game.heardWhileQuiet(0)).toBeCloseTo(0.2, 9);
+  });
+
+  it('ignores the singing, which is what a microphone is meant to hear', () => {
+    const { game } = gameWith([micAt(0.2)]);
+    sit(game, 5, 300);                      // mid-line, and mid-word
+    expect(game.heardWhileQuiet(0)).toBeNull();
+  });
+
+  it('leaves a second either side of a line alone', () => {
+    // A held last note is not leakage: the line ends at 10 s.
+    const { game } = gameWith([micAt(0.2)]);
+    sit(game, 10.5, 200);
+    expect(game.heardWhileQuiet(0)).toBeNull();
+    sit(game, 11.5, 120);
+    expect(game.heardWhileQuiet(0)).toBeCloseTo(0.2, 9);
+  });
+
+  it('keeps one singer\'s microphone apart from the other\'s', () => {
+    const { game } = gameWith([micAt(0.3), micAt(0.02)]);
+    sit(game, 40, 120);
+    expect(game.heardWhileQuiet(0)).toBeCloseTo(0.3, 9);
+    expect(game.heardWhileQuiet(1)).toBeCloseTo(0.02, 9);
+  });
+
+  it('starts again when the microphone is reopened', () => {
+    // Toggling the echo canceller reopens the stream, and the old average
+    // was measured with it set the other way.
+    const { game } = gameWith([micAt(0.3)]);
+    sit(game, 40, 120);
+    expect(game.heardWhileQuiet(0)).toBeCloseTo(0.3, 9);
+    game.setMic(micAt(0.05), 0);
+    expect(game.heardWhileQuiet(0)).toBeNull();
+    sit(game, 40, 120);
+    expect(game.heardWhileQuiet(0)).toBeCloseTo(0.05, 9);
   });
 });

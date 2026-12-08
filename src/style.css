@@ -346,6 +346,13 @@ dialog select, dialog input[type="range"], dialog input[type="text"] {
   border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font: inherit;
 }
 dialog input[type="range"] { padding: 0; }
+/* What the browser actually did with the echo setting, and what the
+   microphone is actually picking up. Outside the label, so reading it cannot
+   toggle the checkbox. */
+dialog .readout { margin: 6px 0 0 26px; display: flex; flex-direction: column; gap: 3px; }
+dialog .readout small { font-size: 12px; line-height: 1.45; color: var(--muted); }
+dialog .readout small:empty { display: none; }
+
 dialog label small.warn { display: block; margin-top: 6px; font-size: 12px; color: #fbbf24; }
 dialog label small.warn[hidden] { display: none; }
 /* The second microphone is only a question once there is a second singer. */

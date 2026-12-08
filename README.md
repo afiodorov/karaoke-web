@@ -327,7 +327,15 @@ change applies at once, mid-song, without restarting the track.
   the track. Raise it if hits register late. 40–80 ms is usual.
 - **Cancel the backing track** — browser echo cancellation. Leave it **on** for
   a laptop's built-in microphone, or the detector scores the recording instead
-  of the singer. Turn it **off** with a separate USB microphone.
+  of the singer. Turn it **off** with a separate USB microphone. It applies to
+  the song already playing, and Settings says underneath both what Chrome
+  actually did with the request — asking is not the same as getting it — and,
+  if a song has been sung, whether your microphone is really picking the
+  speakers up. That second line is measured, not guessed: the song is averaged
+  through the stretches where the chart has nobody singing, and opening
+  Settings pauses it, so the same microphone sampled there is the room on its
+  own. If the two levels match, it is the room, and the noise gate is the
+  setting that will help.
 - **Noise gate** — raise it in a loud room, lower it for a quiet singer.
 - **Practice mode** — no microphone, no scoring.
 

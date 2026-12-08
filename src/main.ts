@@ -1650,6 +1650,130 @@ async function applyMicDevice(player: number): Promise<void> {
   micAttempts[player] = opened;
   game.setMic(opened.mic, player);
   showMicState();
+  showEchoState();
+}
+
+/* --------------------------- cancelling echo ---------------------------- */
+
+/** Samples the room is averaged over, and the gap between them: about three
+ *  quarters of a second, short enough not to hold Settings up. */
+const ROOM_SAMPLES = 8;
+const ROOM_GAP_MS = 90;
+
+/** How much louder than the paused room the microphone has to be during a
+ *  song before the speakers are the obvious explanation. */
+const LEAK_RATIO = 1.6;
+
+/** A measurement belongs to the dialog that started it, and no later one. */
+let roomToken = 0;
+
+/**
+ * Reopen every live microphone.
+ *
+ * Whether the echo canceller runs is settled when the stream is opened and
+ * cannot be changed on a running one, so without this the checkbox did
+ * nothing at all until the next song — while the device pickers immediately
+ * beside it took effect at once.
+ */
+async function reopenMics(): Promise<void> {
+  await Promise.all(micAttempts.map((_, player) => applyMicDevice(player)));
+  showEchoState();
+}
+
+/** What the browser is doing about echo on this microphone, in two words. */
+function echoWord(mic: Mic): string {
+  const doing = mic.cancellingEcho;
+  if (doing === null) return 'no answer';
+  if (doing) return settings.echoCancellation ? 'on' : 'on anyway';
+  if (!settings.echoCancellation) return 'off';
+  return mic.canCancelEcho === false ? 'refused — this microphone cannot' : 'refused';
+}
+
+/**
+ * Say what the browser actually did with the request, rather than repeating
+ * the request back. Asking for echo cancellation is not the same as getting
+ * it: a device or a driver can turn it down without raising anything, and
+ * the box would sit there ticked over a microphone that never cancelled a
+ * thing.
+ */
+function showEchoState(): void {
+  const state = element('aec-state');
+  if (!micAttempts.some((attempt) => attempt.mic !== null)) {
+    state.textContent = settings.practice
+      ? 'Practice mode is on, so there is no microphone to ask.'
+      : 'Chrome only says what it is doing once a song is playing.';
+    return;
+  }
+  const words = micAttempts.map((attempt) => (attempt.mic ? echoWord(attempt.mic) : 'no microphone'));
+  const same = words.every((word) => word === words[0]);
+  state.textContent = same
+    ? `Chrome says: ${words[0]}.`
+    : `Chrome says: ${words.map((word, player) => `${singerName(player)} ${word}`).join(' · ')}.`;
+}
+
+/** The level each microphone hears right now, averaged over a moment. */
+async function roomLevels(): Promise<Array<number | null>> {
+  const mics = micAttempts.map((attempt) => attempt.mic);
+  const sums = mics.map(() => 0);
+  for (let taken = 0; taken < ROOM_SAMPLES; taken += 1) {
+    await new Promise((done) => { window.setTimeout(done, ROOM_GAP_MS); });
+    mics.forEach((mic, player) => { sums[player] = (sums[player] ?? 0) + (mic?.volume ?? 0); });
+  }
+  return mics.map((mic, player) => (mic ? (sums[player] ?? 0) / ROOM_SAMPLES : null));
+}
+
+/** What the two measurements add up to, for one singer. */
+function leakVerdict(withMusic: number, room: number): string {
+  const level = (value: number): string => value.toFixed(2);
+  if (withMusic < settings.threshold) {
+    return `nothing is getting in — ${level(withMusic)} between the lines, under the `
+      + `noise gate at ${level(settings.threshold)}. This setting cannot change a score.`;
+  }
+  if (withMusic > room * LEAK_RATIO) {
+    return `the backing track is getting in — ${level(withMusic)} between the lines `
+      + `against ${level(room)} with the song paused. Worth cancelling.`;
+  }
+  return `that is the room, not the speakers — ${level(withMusic)} between the lines `
+    + `and ${level(room)} with the song paused. A higher noise gate helps; this will not.`;
+}
+
+/**
+ * Whether the microphone is really hearing the backing track, measured
+ * rather than guessed.
+ *
+ * Two readings, and the song supplies both. The game has been averaging each
+ * microphone through the stretches where the chart says nobody is singing;
+ * opening Settings pauses the song, so sampling the same microphone now is
+ * the same room with the music off. What is left in the difference is the
+ * speakers. A device label would have guessed this from the word "USB", and
+ * been wrong in every room where the speakers face the singer.
+ */
+async function showLeak(): Promise<void> {
+  const leak = element('aec-leak');
+  const token = (roomToken += 1);
+  const singing = micAttempts.map((attempt, player) =>
+    (attempt.mic && game ? game.heardWhileQuiet(player) : null));
+  if (singing.every((level) => level === null)) {
+    leak.textContent = micAttempts.some((attempt) => attempt.mic) && game
+      ? 'Measuring it needs a stretch of a song with no singing in it — sing a '
+        + 'little, then come back.'
+      : '';
+    return;
+  }
+
+  leak.textContent = 'Listening to the room…';
+  const room = await roomLevels();
+  if (token !== roomToken) return;        // a later dialog is asking now
+  const verdicts = singing.map((level, player) => {
+    const quiet = room[player] ?? null;
+    if (level === null || quiet === null) return null;
+    return leakVerdict(level, quiet);
+  });
+  const only = verdicts.filter((verdict) => verdict !== null);
+  leak.textContent = only.length === 1
+    ? `Your microphone: ${only[0]}`
+    : verdicts.map((verdict, player) => (verdict ? `${singerName(player)}: ${verdict}` : ''))
+      .filter(Boolean).join(' ');
 }
 
 /**
@@ -1693,7 +1817,11 @@ function openSettings(): void {
     game.pause();
     resumeAfterSettings = true;
   }
-  void fillDevices().then(() => element<HTMLDialogElement>('settings').showModal());
+  void fillDevices().then(() => {
+    element<HTMLDialogElement>('settings').showModal();
+    showEchoState();
+    void showLeak();                  // the song is paused now: that is the room
+  });
 }
 
 /** The audio inputs as last enumerated, kept so the two pickers can be
@@ -1871,7 +1999,11 @@ function bindSettings(): void {
     for (const attempt of micAttempts) attempt.mic?.setThreshold(settings.threshold);
     saveSettings();
   });
-  aec.addEventListener('change', () => { settings.echoCancellation = aec.checked; saveSettings(); });
+  aec.addEventListener('change', () => {
+    settings.echoCancellation = aec.checked;
+    saveSettings();
+    void reopenMics();                // take effect now, not next song
+  });
   showVideo.addEventListener('change', () => { settings.showVideo = showVideo.checked; saveSettings(); });
   preferInstrumental.addEventListener('change', () => {
     settings.preferInstrumental = preferInstrumental.checked;

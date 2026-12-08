@@ -76,9 +76,31 @@ export class Mic implements PitchSource {
     }
   }
 
+  private get track(): MediaStreamTrack | undefined {
+    return this.stream?.getAudioTracks()[0];
+  }
+
   /** What the browser calls the microphone actually in use, once started. */
   get label(): string {
-    return this.stream?.getAudioTracks()[0]?.label ?? '';
+    return this.track?.label ?? '';
+  }
+
+  /**
+   * Whether the browser is really cancelling the echo, which is not always
+   * what was asked for: a device or a driver can refuse the constraint and
+   * getUserMedia says nothing about it — the stream simply arrives
+   * unprocessed, and the setting sits there ticked and inert. null when the
+   * browser will not say.
+   */
+  get cancellingEcho(): boolean | null {
+    const applied = this.track?.getSettings().echoCancellation;
+    return typeof applied === 'boolean' ? applied : null;
+  }
+
+  /** Whether this microphone can cancel echo at all, when the browser says. */
+  get canCancelEcho(): boolean | null {
+    const able = this.track?.getCapabilities?.().echoCancellation;
+    return able ? able.includes(true) : null;
   }
 
   private async connect(threshold: number): Promise<void> {

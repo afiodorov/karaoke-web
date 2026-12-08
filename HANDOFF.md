@@ -114,8 +114,26 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
 - **The rating is relative.** Points earned over points on offer *so far*, so a
   flawless half-song is not "Tone Deaf". At the end it equals the absolute
   rating, and a test pins that.
+- **Echo cancellation is chosen when the stream opens.** It cannot be changed
+  on a running track, so the checkbox has to reopen every microphone
+  (`reopenMics`) the way the device pickers do, or it silently does nothing
+  until the next song — which is exactly how it behaved for months.
+- **Asking for it is not getting it.** A device or driver can refuse the
+  constraint and `getUserMedia` resolves anyway, unprocessed. Only
+  `track.getSettings().echoCancellation` says what happened, and
+  `getCapabilities()` whether it was ever possible; Settings shows both,
+  because a ticked box over a microphone that never cancelled anything is
+  worse than no box.
+- **The leak is measured, not guessed from the device name.** `Game` averages
+  each microphone through `instrumental()` windows — no line running, a second
+  clear either side — and Settings, which pauses the song, samples the same
+  microphone again for the room on its own. Louder with the music than without
+  means the speakers; the same both ways means the room, and the noise gate is
+  the answer instead. `setMic` resets the average, because a reopened stream is
+  a different measurement. Note the consequence: the figure cannot move while
+  Settings is open, since `update` does not run while paused.
 
-239 tests, run against the real library. `npm run check` is types + tests.
+255 tests, run against the real library. `npm run check` is types + tests.
 
 ## Next: duet parts
 

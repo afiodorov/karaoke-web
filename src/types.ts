@@ -3,7 +3,7 @@
  * scripts/scan_songs.py — change one and you must change the other.
  */
 
-export const MANIFEST_VERSION = 1;
+export const MANIFEST_VERSION = 2;
 
 /** One row of public/songs.json, produced by scan_songs.py. */
 export interface SongEntry {
@@ -16,6 +16,9 @@ export interface SongEntry {
   year: string;
   edition: string;
   audio: string;
+  /** The same track with the vocals removed, if the library has one: what M
+   *  switches to while singing. */
+  instrumental: string | null;
   video: string | null;
   cover: string | null;
   background: string | null;
@@ -113,6 +116,9 @@ export interface Settings {
   /** How loud the backing track plays, 0..1. The up and down arrows set it
    *  while singing, because the laptop is usually across the room. */
   volume: number;
+  /** Start songs on their instrumental — the recording with the vocals taken
+   *  out — where there is one. M still switches either way, for that song. */
+  preferInstrumental: boolean;
   /** Peak amplitude below which a window counts as silence. */
   threshold: number;
   echoCancellation: boolean;

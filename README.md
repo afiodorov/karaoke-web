@@ -8,7 +8,9 @@ repository and there never will be: it is a player, and it reads a library you
 already have. Without one `npm run dev` says so and stops. No install for
 whoever is singing: they open a URL.
 
-Nothing here ever writes to the song library. It is read only.
+Nothing here ever writes to the song library. It is read only. The one
+exception is opt-in and only adds files: `scripts/make_instrumentals.py` (see
+**Singing without the vocals**).
 
 ## Run it
 
@@ -183,6 +185,7 @@ header is for.
 | key | what it does |
 |---|---|
 | &uarr; / &darr; | turn the backing track down or up, in tenths. The laptop is usually across the room; this is saved for the next song |
+| M | take the vocals out, or put them back, on a song that has an instrumental. For this song only — the next one starts the way Settings says |
 | ? or H | the key map — it pauses the song and shows every key, big enough to read from the sofa |
 | &rarr; | skip an instrumental stretch — the intro, or a gap between verses. It never jumps over singing, so it cannot cost points. Once the last word is sung it goes to the score instead, so nobody has to wait out a long fade |
 | &larr; | back to the start of the line just sung; press again to keep stepping back, and from the first line back to the top |
@@ -210,6 +213,38 @@ when the card appears.
 
 Rewinding rolls the score back to where it stood before that line, so a line
 sung twice is not paid for twice.
+
+## Singing without the vocals
+
+Songs with a **struck-through microphone** on their card (and in the bar at the
+bottom when they are selected) have an instrumental: the same recording with
+the singer removed. Press **M** while singing and the track switches to it at
+the same moment of the song; press again for the original.
+
+**Start songs without the vocals**, in Settings, makes the instrumental the
+default wherever there is one. M still switches either way, for that song
+only: one press mid-song does not change how every song after it starts. A
+song without an instrumental just plays the recording.
+
+The instrumental is a separate file beside the original, which is never
+touched: `<audio name> [INSTR].mp3`, the suffix UltraStar song packs use. A
+chart's `#INSTRUMENTAL:` header, if it has one, wins. `scan_songs.py` puts it
+in the manifest as `instrumental`.
+
+To make them, install [Demucs](https://github.com/adefossez/demucs) and run
+
+    DEMUCS=~/.venvs/demucs/bin/demucs python3 -I scripts/make_instrumentals.py ~/songs
+    ... --only "Back To Black"      # just the folders whose name contains this
+
+It skips songs that already have one, so it can be stopped and restarted.
+About a minute per song on a 12-core CPU. The script's docstring has the
+install line and says why the MP3 is encoded by ffmpeg and not Demucs: Demucs's
+own encoder leaves the result 25 ms behind the original.
+
+The switch is a gap of a fraction of a second, not a fade: the game's clock is
+held while the new file loads, so nothing is scored against the moment the
+element reads 0. Turning the vocals *down* rather than off would mean playing
+both files at once, sample-locked, through Web Audio — not done yet.
 
 ## Fixing a song whose words are out of time
 
@@ -316,6 +351,7 @@ against the `.mp3`, which is what UltraStar does too.
     src/game.ts                 clock, media, canvas rendering
     src/main.ts                 song browser, previews, settings, screens
     scripts/scan_songs.py       library -> public/songs.json (read only)
+    scripts/make_instrumentals.py  Demucs -> "<song> [INSTR].mp3" beside each song (adds files only)
     scripts/deploy.sh           build + rsync to the server
     tests/                      Vitest
 
@@ -333,6 +369,8 @@ against the `.mp3`, which is what UltraStar does too.
 
 ## Not done yet
 
+- Vocals down rather than off: M is all-or-nothing (see **Singing without the
+  vocals**).
 - Duets: the one duet chart in the library is sung as the P1 part only.
 - Rap notes (`R`/`G`) are scored like normal notes rather than ignoring pitch.
 - One singer at a time; no profiles or high-score table.

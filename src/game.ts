@@ -148,6 +148,9 @@ export interface GameOptions {
   onFinish: (results: SongResult[]) => void;
   /** Override the catch-up bound. Exists so tests can disable it. */
   maxCatchupBeats?: number;
+  /** What M does, for the key map; absent when the song has no instrumental
+   *  and the key does nothing. */
+  vocalsKey?: () => string;
 }
 
 export class Game {
@@ -159,6 +162,7 @@ export class Game {
   private readonly settings: GameSettings;
   private readonly names: string[];
   private readonly onFinish: (results: SongResult[]) => void;
+  private readonly vocalsKeyText: (() => string) | undefined;
 
   /** One per singer, never empty: `scorers[0]` is always there. */
   private readonly scorers: [Scorer, ...Scorer[]];
@@ -167,6 +171,10 @@ export class Game {
 
   private running = false;
   private finished = false;
+  /** Set while the track is being swapped under the song: the audio element's
+   *  clock reads 0 until the new file is in, and nothing may be scored or
+   *  drawn against that. */
+  private held = false;
 
   /** A line of feedback, shown for a moment and then gone: what a seek key
    *  did, or declined to do, and where the volume went. */
@@ -184,6 +192,7 @@ export class Game {
     this.settings = options.settings;
     this.names = [...options.names ?? []];
     this.onFinish = options.onFinish;
+    this.vocalsKeyText = options.vocalsKey;
 
     this.maxCatchupBeats = options.maxCatchupBeats;
     const mics = options.mics.length > 0 ? options.mics : [null];
@@ -346,8 +355,25 @@ export class Game {
     this.onFinish(this.results());
   }
 
+  private get vocalsKey(): string | null {
+    return this.vocalsKeyText?.() ?? null;
+  }
+
+  /**
+   * Freeze the song while the track under it is replaced — the vocals going
+   * off or on. The screen keeps its last frame and no beat is judged until
+   * the new file has been seeked to where the old one was.
+   */
+  holdClock(held: boolean): void {
+    this.held = held;
+  }
+
   private readonly loop = (): void => {
     if (!this.running) return;
+    if (this.held) {
+      requestAnimationFrame(this.loop);
+      return;
+    }
     const now = this.audio.currentTime;
     this.update(now);
     this.draw(now);
@@ -718,6 +744,7 @@ export class Game {
       ['→', 'skip ahead · the score, once the words are done'],
       ['< >', 'a minute back or forward'],
       ['↑ ↓', 'turn the music down or up'],
+      ...(this.vocalsKey ? [['M', this.vocalsKey] as [string, string]] : []),
       ['S', 'settings — microphones and names'],
       ['F', 'full screen'],
       ['Esc', 'finish and show the score'],

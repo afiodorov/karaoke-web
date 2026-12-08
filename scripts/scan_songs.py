@@ -15,7 +15,7 @@ import sys
 SCORE_FACTOR = {":": 1, "*": 2, "F": 0, "R": 1, "G": 2}
 
 # Must equal MANIFEST_VERSION in src/types.ts.
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 2
 
 
 def read_text(path):
@@ -57,6 +57,16 @@ def parse(path):
                 continue
             notes.append((line[0], start, dur, tone))
     return headers, notes, players
+
+
+# The suffix UltraStar song packs use for a backing track with the vocals taken
+# out, and the one scripts/make_instrumentals.py writes.
+INSTRUMENTAL_TAG = " [INSTR]"
+AUDIO_EXTS = (".mp3", ".m4a", ".ogg", ".opus")
+
+
+def is_instrumental(filename):
+    return os.path.splitext(filename)[0].endswith(INSTRUMENTAL_TAG)
 
 
 def num(headers, key, default=0.0):
@@ -141,11 +151,24 @@ def main():
 
         audio = media("MP3") or media("AUDIO")
         if not audio:
-            cands = [f for f in entries if f.lower().endswith((".mp3", ".m4a", ".ogg", ".opus"))]
+            # Never the backing track: "Song [INSTR].mp3" sorts before
+            # "Song.mp3", so without this it would be picked as the song.
+            cands = [f for f in entries
+                     if f.lower().endswith(AUDIO_EXTS) and not is_instrumental(f)]
             audio = sorted(cands)[0] if cands else None
         if not audio:
             skipped.append((name, "no audio"))
             continue
+
+        # The same song with the vocals removed, for singing over without the
+        # recording singing along. #INSTRUMENTAL if the chart names one, else
+        # "<audio> [INSTR].<ext>" beside the audio.
+        instrumental = media("INSTRUMENTAL")
+        if not instrumental:
+            stem = os.path.splitext(audio)[0] + INSTRUMENTAL_TAG
+            instrumental = next(
+                (f for f in sorted(entries) if os.path.splitext(f)[0] == stem
+                 and f.lower().endswith(AUDIO_EXTS)), None)
 
         bpm = num(headers, "BPM")
         if bpm <= 0:
@@ -167,6 +190,7 @@ def main():
             "year": headers.get("YEAR", ""),
             "edition": headers.get("EDITION", ""),
             "audio": audio,
+            "instrumental": instrumental,
             "video": media("VIDEO"),
             "cover": media("COVER"),
             "background": media("BACKGROUND"),
@@ -195,6 +219,7 @@ def main():
 
     print(f"{len(songs)} songs -> {out_path}")
     print(f"  with video: {sum(1 for s in songs if s['video'])}")
+    print(f"  with an instrumental: {sum(1 for s in songs if s['instrumental'])}")
     print(f"  duets (P2 ignored): {sum(1 for s in songs if s['players'] > 1)}")
     for name, why in skipped:
         print(f"  SKIPPED {name}: {why}")

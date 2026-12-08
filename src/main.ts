@@ -12,7 +12,7 @@ const BESTS_KEY = 'sing.best.v1';
 const DEFAULTS: Settings = {
   deviceId: '', singerName: '', secondSinger: false, secondDeviceId: '',
   secondSingerName: '',
-  difficulty: 1, micDelay: 60, threshold: 0.05, volume: 1,
+  difficulty: 1, micDelay: 60, threshold: 0.05, volume: 1, preferInstrumental: false,
   echoCancellation: true, showVideo: true, practice: false, tuning: false,
 };
 
@@ -461,6 +461,16 @@ function songCard(song: SongEntry, index: number): HTMLButtonElement {
     badge.textContent = 'video';
     tags.append(badge);
   }
+  // M can take the vocals out of this one. An icon, not a word: the card is
+  // narrow, and "no-vocals" broke across two lines of it.
+  if (song.instrumental) {
+    const badge = document.createElement('span');
+    badge.className = 'no-vocals-icon';
+    badge.title = 'No-vocals version: press M while singing';
+    badge.setAttribute('role', 'img');
+    badge.setAttribute('aria-label', 'has a no-vocals version');
+    tags.append(badge);
+  }
   // The range this chart asks for, so somebody can pick a song they can
   // actually reach. minTone/maxTone were parsed, carried in the manifest, and
   // read by nothing. Chart tone 0 is middle C (MIDI 60); the note namer counts
@@ -698,6 +708,7 @@ function showPreviewBar(song: SongEntry, hint?: string): void {
   bar.hidden = false;
   bar.classList.toggle('hushed', hushed);
   element('preview-song').textContent = `${song.artist} — ${song.title}`;
+  element('preview-instrumental').hidden = !song.instrumental;
   const sing = lastPick === 'click' ? 'Click it again to sing' : 'Enter to sing';
   element('preview-hint').textContent = hint
     ?? `${sing} · ${hushed ? 'Space to hear it' : 'Space to hush'}`;
@@ -1136,8 +1147,9 @@ async function startSong(song: SongEntry): Promise<void> {
   }
   if (superseded()) return;
 
+  vocalsOff = settings.preferInstrumental && song.instrumental !== null;
   const audio = element<HTMLAudioElement>('audio');
-  audio.src = songUrl(song, song.audio);
+  audio.src = songUrl(song, trackFor(song));
   audio.volume = settings.volume;
 
   const video = element<HTMLVideoElement>('video');
@@ -1204,8 +1216,85 @@ async function startSong(song: SongEntry): Promise<void> {
     names: micAttempts.map((_, player) => singerName(player)),
     settings,
     onFinish: showResult,
+    ...(song.instrumental
+      ? { vocalsKey: () => (playingInstrumental() ? 'bring the vocals back' : 'take the vocals out') }
+      : {}),
   });
   game.start();
+  if (playingInstrumental()) game.toast('vocals off — M brings them back');
+}
+
+/**
+ * Whether the song being sung is on its instrumental. Starts from the
+ * "without the vocals" setting; M flips it for this song only, and does not
+ * touch the setting — one press mid-song should not change how every song
+ * after it starts.
+ */
+let vocalsOff = false;
+
+/** Which file to play for a song: the instrumental when the vocals are off
+ *  and the song has one, otherwise the recording. */
+function trackFor(song: SongEntry): string {
+  return vocalsOff && song.instrumental ? song.instrumental : song.audio;
+}
+
+/** True when what is playing right now is the instrumental. */
+function playingInstrumental(): boolean {
+  return currentSong !== null && vocalsOff && currentSong.instrumental !== null;
+}
+
+/** The game whose track is being swapped, so a second M — or a seek key, whose
+ *  target would be overwritten by the swap — waits for it to land. */
+let switchingTrack: Game | null = null;
+
+/**
+ * Take the vocals out of the song being sung, or put them back: swap the
+ * recording for its instrumental, or the other way round, at the same moment
+ * of the song. The two files are cut from the same master and line up to the
+ * sample, so the words stay where they were.
+ *
+ * The game's clock is held while the new file loads, because the element
+ * reads 0 until it has been seeked — scored against, that would be a jump
+ * back to the top.
+ */
+async function toggleVocals(): Promise<void> {
+  const current = game;
+  const song = currentSong;
+  if (!current || !song || switchingTrack === current) return;
+  if (!song.instrumental) {
+    current.toast('no instrumental for this song — the vocals stay');
+    return;
+  }
+
+  vocalsOff = !vocalsOff;
+
+  const audio = element<HTMLAudioElement>('audio');
+  const at = audio.currentTime;
+  const wasPaused = audio.paused;
+  switchingTrack = current;
+  current.holdClock(true);
+  try {
+    audio.src = songUrl(song, trackFor(song));
+    await mediaReady(audio);
+    if (game !== current) return;          // the song was stopped meanwhile
+    audio.currentTime = at;
+    if (!wasPaused) await audio.play();
+    current.toast(vocalsOff ? 'vocals off' : 'vocals on');
+  } catch (error) {
+    if (game !== current) return;
+    // Put the setting and the track back as they were rather than leave the
+    // room with silence.
+    vocalsOff = !vocalsOff;
+    audio.src = songUrl(song, trackFor(song));
+    await mediaReady(audio).catch(() => {});
+    audio.currentTime = at;
+    if (!wasPaused) void audio.play().catch(() => {});
+    const reason = error instanceof Error ? error.message : String(error);
+    current.toast(`could not switch the track — ${reason}`);
+  } finally {
+    if (switchingTrack === current) switchingTrack = null;
+    current.holdClock(false);
+  }
 }
 
 /**
@@ -1627,6 +1716,7 @@ function bindSettings(): void {
   const threshold = element<HTMLInputElement>('threshold');
   const aec = element<HTMLInputElement>('aec');
   const showVideo = element<HTMLInputElement>('show-video');
+  const preferInstrumental = element<HTMLInputElement>('prefer-instrumental');
   const practice = element<HTMLInputElement>('practice');
   const tuning = element<HTMLInputElement>('tuning-on');
 
@@ -1640,6 +1730,7 @@ function bindSettings(): void {
   element('threshold-out').textContent = settings.threshold.toFixed(2);
   aec.checked = settings.echoCancellation;
   showVideo.checked = settings.showVideo;
+  preferInstrumental.checked = settings.preferInstrumental;
   practice.checked = settings.practice;
   tuning.checked = settings.tuning;
 
@@ -1704,6 +1795,10 @@ function bindSettings(): void {
   });
   aec.addEventListener('change', () => { settings.echoCancellation = aec.checked; saveSettings(); });
   showVideo.addEventListener('change', () => { settings.showVideo = showVideo.checked; saveSettings(); });
+  preferInstrumental.addEventListener('change', () => {
+    settings.preferInstrumental = preferInstrumental.checked;
+    saveSettings();
+  });
   practice.addEventListener('change', () => { settings.practice = practice.checked; saveSettings(); });
   tuning.addEventListener('change', () => {
     settings.tuning = tuning.checked;
@@ -1814,6 +1909,15 @@ async function main(): Promise<void> {
 
     if (!singing || !game) return;
     showHints();                     // a key was pressed: the reminder is due
+    // Nothing else until a track swap has landed: a seek now would be undone
+    // by the swap putting the clock back where it was.
+    if (switchingTrack === game) return;
+
+    if (event.key === 'm' || event.key === 'M') {
+      event.preventDefault();
+      void toggleVocals();
+      return;
+    }
 
     // The key map, which is the paused panel: it is the one place the keys are
     // big enough to read from across the room.

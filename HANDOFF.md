@@ -17,6 +17,7 @@ songs.
 | `scripts/scan_songs.py` | library → `public/songs.json` (generated; gitignored) |
 | `scripts/check_timing.py` | finds mistimed charts across the whole library |
 | `scripts/fix_gap.py` | rewrites a chart's `#GAP` line, byte for byte |
+| `scripts/make_instrumentals.py` | Demucs → `<song> [INSTR].mp3` beside each song, for the M key. Adds files only |
 | `scripts/vocal_signal.py` | mid-minus-side vocal isolator used by the checker |
 | `scripts/deploy.sh` | build + rsync to the server. Run 2026-12-07. |
 | `scripts/gapd.py` | the admin's gap corrections, written into the chart on the box |
@@ -104,6 +105,12 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   Clicking focuses before it clicks, so without that test the click handler
   would always find the card already preselected and sing it on the first
   click, which is exactly what "one click selects, a second sings" is not.
+- **`[INSTR]` files are never the song.** `"Song [INSTR].mp3"` sorts before
+  `"Song.mp3"`, so a chart with no `#MP3` header would pick the instrumental
+  by the alphabetical fallback. Both `scan_songs.py` and
+  `make_instrumentals.py` exclude it. And M holds the game's clock
+  (`Game.holdClock`) while the new file loads: the element reads 0 until it
+  has been seeked, and scored against that would be a jump to the top.
 - **The rating is relative.** Points earned over points on offer *so far*, so a
   flawless half-song is not "Tone Deaf". At the end it equals the absolute
   rating, and a test pins that.

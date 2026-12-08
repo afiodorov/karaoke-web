@@ -47,7 +47,7 @@
 				# The Google email of the session, via --set-xauthrequest.
 				# Caddy overwrites whatever the client sent, so it cannot be
 				# spoofed — the same reasoning as the staging snippet.
-				copy_headers X-Auth-Request-User
+				copy_headers X-Auth-Request-User X-Auth-Request-Email
 
 				@error status 401
 				handle_response @error {

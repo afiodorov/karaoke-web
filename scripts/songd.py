@@ -23,7 +23,7 @@ One worker, so jobs run in the order queued: Demucs uses every core, and two
 at once would only make both slower.
 
 Runs behind Caddy on the box's `staging` network, never published to a host
-port, like gapd: Caddy's forward_auth overwrites X-Auth-Request-User, and the
+port, like gapd: Caddy's forward_auth overwrites X-Auth-Request-Email, and the
 admin is the first usable line of ALLOWLIST (gapd.admin_email).
 
   SONGS          the library                                   rw
@@ -53,7 +53,7 @@ import make_instrumentals  # noqa: E402
 import scan_songs  # noqa: E402
 import timing  # noqa: E402
 from fix_gap import shift_bytes  # noqa: E402
-from gapd import admin_email, back_up  # noqa: E402  one idea of who the admin is
+from gapd import admin_email, back_up, caller, kind  # noqa: E402  one idea of who the admin is
 
 SONGS = os.environ.get('SONGS', '/songs')
 MANIFEST = os.environ.get('MANIFEST', '/manifest/songs.json')
@@ -409,19 +409,24 @@ class Usdb:
     session = None
 
     @classmethod
-    def search(cls, query):
+    def search(cls, **kwargs):
         import usdb    # the syncer is heavy; only searching needs it in-process
         with cls.lock:
             for attempt in (1, 2):
                 if cls.session is None:
                     cls.session = usdb.login()
                 try:
-                    return usdb.search(cls.session, query)
+                    return usdb.search(cls.session, **kwargs)
                 except Exception:   # noqa: BLE001  a stale session: sign in again, once
                     cls.session = None
                     if attempt == 2:
                         raise
-        return []
+        return [], False
+
+
+def usdb_page_size():
+    import usdb
+    return usdb.SEARCH_LIMIT
 
 
 def public(job):
@@ -447,7 +452,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def who(self):
         """The caller, if it is the admin; otherwise None (and replied)."""
-        who = (self.headers.get('X-Auth-Request-User') or '').strip().lower()
+        who = caller(self.headers)
         admin = admin_email()
         if admin and who == admin:
             return who
@@ -457,17 +462,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):                                   # noqa: N802
         url = urlparse(self.path)
         if url.path == f'{PREFIX}/me':
-            who = (self.headers.get('X-Auth-Request-User') or '').strip().lower()
+            who = caller(self.headers)
             admin = bool(who) and who == admin_email()
+            if not admin:
+                self.log_message('/me: not the admin (the caller is %s)', kind(who))
             return self.reply(200, {'admin': admin, 'usdb': admin and bool(
                 os.environ.get('USDB_USER') and os.environ.get('USDB_PASSWORD'))})
         if not url.path.startswith(PREFIX + '/') or not self.who():
             return None if url.path.startswith(PREFIX + '/') else self.reply(404, {})
         parts = url.path[len(PREFIX) + 1:].split('/')
         if parts == ['search']:
-            query = (parse_qs(url.query).get('q') or [''])[0][:100]
+            args = {k: v[0] for k, v in parse_qs(url.query).items()}
             try:
-                results = Usdb.search(query)
+                start = max(0, min(int(args.get('start') or 0), 100_000))
+            except ValueError:
+                start = 0
+            try:
+                results, more = Usdb.search(
+                    query=args.get('q', '')[:100], language=args.get('language', '')[:40],
+                    order=args.get('order', 'views'), start=start)
             except Exception as exc:  # noqa: BLE001
                 return self.reply(502, {'error': f'USDB: {exc}'[:300]})
             have = library_names()
@@ -476,7 +489,11 @@ class Handler(BaseHTTPRequestHandler):
             for r in results:
                 r['inLibrary'] = key(f"{r['artist']} - {r['title']}") in have
                 r['job'] = active.get(r['usdbId'])
-            return self.reply(200, {'results': results})
+            # Where the next page starts, counted in USDB's rows: the rows shown
+            # are fewer once duplicates are dropped, and USDB's own order has
+            # ties (a page of 5.0 ratings), so a page can repeat a song.
+            return self.reply(200, {'results': results, 'more': more,
+                                    'next': start + usdb_page_size()})
         if parts == ['jobs']:
             jobs = self.queue.rows('SELECT * FROM jobs ORDER BY id DESC LIMIT 60')
             return self.reply(200, {'jobs': [public(j) for j in jobs]})

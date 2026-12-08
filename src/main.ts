@@ -2632,7 +2632,11 @@ async function main(): Promise<void> {
   renderVoice();
   renderQueue();
   renderGrid();
-  void bindLibrary({ songsChanged: reloadSongs, opening: stopPreview });
+  void bindLibrary({
+    songsChanged: reloadSongs,
+    opening: stopPreview,
+    languages: () => songs.map((song) => song.language),
+  });
 }
 
 /** Fetch the song list again — a downloaded song has just been added — and

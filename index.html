@@ -212,10 +212,22 @@
   (USDB_USER and USDB_PASSWORD), so searching and downloading will fail.</p>
   <form id="usdb-form" class="usdb-form">
     <input id="usdb-query" type="search" autocomplete="off" spellcheck="false"
-      placeholder="Artist, title, or Artist - Title" aria-label="Search USDB">
+      placeholder="Artist or title — or just pick a language" aria-label="Search USDB">
     <button class="primary">Search USDB</button>
   </form>
+  <div class="usdb-browse">
+    <div id="usdb-languages" class="chips" aria-label="Language"></div>
+    <input id="usdb-language" list="usdb-language-list" placeholder="other language…"
+      autocomplete="off" spellcheck="false" aria-label="Another language">
+    <datalist id="usdb-language-list"></datalist>
+    <select id="usdb-order" aria-label="Order">
+      <option value="views">Most sung</option>
+      <option value="rating">Best rated</option>
+      <option value="new">Newest</option>
+    </select>
+  </div>
   <ul id="usdb-results" class="usdb-results"></ul>
+  <button id="usdb-more" type="button" class="chip usdb-more" hidden>More</button>
   <h3>Queue</h3>
   <small class="explain">Each song is downloaded, given an instrumental, and
   timed against its own vocals before it appears in the list: about two

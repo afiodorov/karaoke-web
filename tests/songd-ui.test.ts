@@ -1,6 +1,6 @@
 // What the Add songs dialog says about a job and its timing check.
 import { describe, expect, it } from 'vitest';
-import { jobStatus, timingText } from '../src/library';
+import { baseLanguages, jobStatus, timingText } from '../src/library';
 import type { Job, Timing } from '../src/library';
 
 const job = (over: Partial<Job>): Job => ({
@@ -36,5 +36,12 @@ describe('timingText', () => {
   });
   it('says nothing when there was no check', () => {
     expect(timingText(null)).toBe('');
+  });
+});
+
+describe('baseLanguages', () => {
+  it('reduces USDB variants to the language, most common first', () => {
+    expect(baseLanguages(['English', 'Spanish', 'Russian (romanized)', 'English, Spanish',
+      'Portuguese (Brazil)', 'Russian', 'English'])).toEqual(['English', 'Russian', 'Spanish', 'Portuguese']);
   });
 });

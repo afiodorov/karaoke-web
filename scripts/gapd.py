@@ -9,7 +9,7 @@ what UltraStar on the desktop reads too, so a fix made while singing is a fix
 everywhere.
 
 Runs behind Caddy on the box's `staging` network, never published to a host
-port. Caddy's forward_auth overwrites X-Auth-Request-User with the Google email
+port. Caddy's forward_auth overwrites X-Auth-Request-Email with the Google email
 of the session, so that header cannot be spoofed by a client.
 
   SONGS      the library (default /songs)                       rw on *.txt
@@ -40,6 +40,29 @@ PORT = int(os.environ.get('PORT', '8000'))
 
 MAX_BODY = 4096              # nothing legitimate is this big
 MAX_SHIFT_MS = 60_000        # a minute; beyond that it is a different edit
+
+
+def caller(headers):
+    """Who sent the request, as Caddy's forward_auth passed it on: lower-cased.
+
+    X-Auth-Request-Email first. With --provider=google, oauth2-proxy's
+    X-Auth-Request-User can be the account's numeric id rather than its
+    address, and the allowlist is addresses. Caddy copies both headers from
+    the auth response, replacing whatever the client sent, so neither can be
+    spoofed through it.
+    """
+    for name in ('X-Auth-Request-Email', 'X-Auth-Request-User'):
+        value = (headers.get(name) or '').strip().lower()
+        if value:
+            return value
+    return ''
+
+
+def kind(who):
+    """What an identity looks like, for a log line that must not hold it."""
+    if not who:
+        return 'nothing'
+    return 'an email address' if '@' in who else ('a number' if who.isdigit() else 'a name')
 
 
 def admin_email():
@@ -151,13 +174,13 @@ class Handler(BaseHTTPRequestHandler):
 
         # Authorization. The header is set by Caddy, which overwrites whatever
         # the client sent; absent means this was not reached through Caddy.
-        who = (self.headers.get('X-Auth-Request-User') or '').strip().lower()
+        who = caller(self.headers)
         admin = admin_email()
         if not admin:
             self.reply(503, {'error': 'no allowlist'})
             return
         if not who or who != admin:
-            self.log_message('refused gap write by %r', who or '<none>')
+            self.log_message('refused gap write: the caller is %s, not the admin', kind(who))
             self.reply(403, {'error': 'not the admin'})
             return
 

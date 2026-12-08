@@ -447,8 +447,20 @@ dialog.library { max-width: 640px; width: calc(100vw - 48px); }
   flex: 1; background: var(--panel); color: var(--text); font: inherit;
   border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px;
 }
+.usdb-browse { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.usdb-browse .chips { gap: 6px; }
+.usdb-browse .chip { font-size: 12.5px; padding: 4px 11px; }
+.usdb-browse input, .usdb-browse select {
+  background: var(--panel); color: var(--text); font: inherit; font-size: 12.5px;
+  border: 1px solid var(--line); border-radius: 999px; padding: 4px 11px;
+}
+.usdb-browse input { width: 9.5em; }
+/* Not the dialog's full-width form controls: these sit in the chip row. */
+dialog .usdb-browse select { display: inline-block; width: auto; margin: 0 0 0 auto; }
+.usdb-more { display: block; margin: 8px auto 0; }
+.usdb-more[hidden] { display: none; }
 .usdb-results, .jobs { list-style: none; margin: 0; padding: 0; }
-.usdb-results { max-height: 34vh; overflow-y: auto; }
+.usdb-results { max-height: 40vh; overflow-y: auto; }
 .usdb-results li, .jobs li {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 8px 2px; border-bottom: 1px solid var(--line); font-size: 14px;

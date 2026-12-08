@@ -118,7 +118,33 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+/** USDB's language names as a library spells them, reduced to the language:
+ *  "Russian (romanized)" and "Portuguese (Brazil)" browse as Russian and
+ *  Portuguese, which USDB's substring filter then widens back out. */
+export function baseLanguages(languages: string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const field of languages) {
+    for (const part of field.split(',')) {
+      const name = part.replace(/\(.*?\)/g, '').trim();
+      if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([name]) => name);
+}
+
+/** Offered for typing beyond the library's own: USDB's common languages. */
+const MORE_LANGUAGES = [
+  'English', 'German', 'Spanish', 'French', 'Italian', 'Portuguese', 'Dutch', 'Polish',
+  'Russian', 'Ukrainian', 'Swedish', 'Norwegian', 'Danish', 'Finnish', 'Czech', 'Hungarian',
+  'Croatian', 'Greek', 'Turkish', 'Catalan', 'Japanese', 'Korean', 'Chinese', 'Latin',
+];
+
+export type Order = 'views' | 'rating' | 'new';
+
 export interface LibraryHooks {
+  /** The library's languages, one entry per song, as songs.json has them. */
+  languages(): string[];
   /** A song arrived: fetch songs.json again and redraw the list. */
   songsChanged(added: string[]): Promise<void>;
   /** Before the dialog opens: stop the preview, as Settings does. */
@@ -147,6 +173,16 @@ export async function bindLibrary(hooks: LibraryHooks): Promise<void> {
 
   let jobs: Job[] = [];
   let last: UsdbResult[] = [];
+  const langs = document.getElementById('usdb-languages') as HTMLElement;
+  const otherLang = document.getElementById('usdb-language') as HTMLInputElement;
+  const orderSelect = document.getElementById('usdb-order') as HTMLSelectElement;
+  const moreButton = document.getElementById('usdb-more') as HTMLButtonElement;
+  /** The search being shown, so More fetches its next page. */
+  let current = { q: '', language: '', order: 'views' as Order, start: 0, next: 0 };
+  let language = '';
+  /** Bumped by every search, so an answer that arrives after a newer search
+   *  was started is dropped instead of being added to its results. */
+  let searchToken = 0;
   const openLogs = new Set<number>();
   /** Jobs already seen finished, so each arrival is announced once. */
   let doneBefore: Set<number> | null = null;
@@ -283,23 +319,77 @@ export async function bindLibrary(hooks: LibraryHooks): Promise<void> {
     timer = setTimeout(() => { void refresh().then(() => schedule()); }, wait);
   }
 
+  /** Language chips: the library's own languages, most sung first. */
+  function renderLanguageChips(): void {
+    const mine = baseLanguages(hooks.languages()).slice(0, 8);
+    const options = document.getElementById('usdb-language-list') as HTMLDataListElement;
+    options.replaceChildren(...[...new Set([...mine, ...MORE_LANGUAGES])]
+      .map((name) => el('option', { value: name })));
+    const typed = language && !mine.includes(language);
+    otherLang.value = typed ? language : '';
+    langs.replaceChildren(...['', ...mine].map((name) => {
+      const chip = el('button', {
+        type: 'button', className: `chip${language === name ? ' on' : ''}`,
+        textContent: name || 'Any language',
+      });
+      chip.setAttribute('aria-pressed', String(language === name));
+      chip.addEventListener('click', () => {
+        language = name;
+        renderLanguageChips();
+        void runSearch();
+      });
+      return chip;
+    }));
+  }
+
+  /** A first page, or with `more`, the next page added to what is shown. */
+  async function runSearch(more = false): Promise<void> {
+    const token = ++searchToken;
+    if (more) {
+      current = { ...current, start: current.next };
+    } else {
+      current = { q: input.value.trim(), language, order: orderSelect.value as Order, start: 0, next: 0 };
+      last = [];
+      results.replaceChildren(el('li', { className: 'empty' }, 'Searching USDB…'));
+    }
+    moreButton.hidden = true;
+    const params = new URLSearchParams({
+      q: current.q, language: current.language, order: current.order, start: String(current.start),
+    });
+    try {
+      const r = await api<{ results: UsdbResult[]; more: boolean; next: number }>(`/search?${params}`);
+      if (token !== searchToken) return;
+      current.next = r.next;
+      const seen = new Set(last.map((x) => x.usdbId));
+      last = [...last, ...r.results.filter((x) => !seen.has(x.usdbId))];
+      renderResults();
+      if (!last.length) {
+        results.append(el('li', { className: 'empty' },
+          current.language ? `Nothing on USDB in ${current.language}${current.q ? ' by that name' : ''}.`
+            : 'Nothing on USDB by that name.'));
+      }
+      moreButton.hidden = !r.more;
+    } catch (error) {
+      if (token !== searchToken) return;
+      results.replaceChildren(el('li', { className: 'empty' },
+        `Search failed: ${(error as Error).message}`));
+    }
+  }
+
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    const q = input.value.trim();
-    if (!q) return;
-    results.replaceChildren(el('li', { className: 'empty' }, 'Searching USDB…'));
-    void api<{ results: UsdbResult[] }>(`/search?q=${encodeURIComponent(q)}`)
-      .then((r) => {
-        last = r.results;
-        renderResults();
-        if (!last.length) results.append(el('li', { className: 'empty' }, 'Nothing on USDB by that name.'));
-      })
-      .catch((error: Error) => {
-        results.replaceChildren(el('li', { className: 'empty' }, `Search failed: ${error.message}`));
-      });
+    void runSearch();
   });
+  otherLang.addEventListener('change', () => {
+    language = otherLang.value.trim();
+    renderLanguageChips();
+    void runSearch();
+  });
+  orderSelect.addEventListener('change', () => { void runSearch(); });
+  moreButton.addEventListener('click', () => { void runSearch(true); });
   button.addEventListener('click', () => {
     hooks.opening();
+    renderLanguageChips();
     dialog.showModal();
     input.focus();
     input.select();

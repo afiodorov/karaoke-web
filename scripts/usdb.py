@@ -4,7 +4,7 @@
 USDB Syncer (github.com/bohning/usdb_syncer) is a desktop app, but its
 scraper and its download routine need no screen. This drives them headless:
 
-  usdb.py search "back to black"      # JSON list of songs
+  usdb.py search "back to black"      # JSON list of songs (first page)
   usdb.py download 12345 <folder>     # the song folder, made inside <folder>
 
 USDB shows nothing to a visitor who is not signed in, so both need
@@ -53,39 +53,49 @@ def login():
     return session
 
 
-def _list(session, content_filter):
+ORDERS = {'views': 'views', 'rating': 'rating', 'new': 'lastchange'}
+
+
+def _list(session, content_filter, order='views', start=0):
     html = usdb_scraper.get_usdb_page(
         'index.php', RequestMethod.POST, params={'link': 'list'},
-        payload={'order': 'views', 'ud': 'desc', 'limit': str(SEARCH_LIMIT),
-                 'details': '1', 'start': '0', **content_filter},
+        payload={'order': ORDERS.get(order, 'views'), 'ud': 'desc', 'limit': str(SEARCH_LIMIT),
+                 'details': '1', 'start': str(max(0, int(start))), **content_filter},
         session=session)
     return list(usdb_scraper._parse_songs_from_songlist(html))  # noqa: SLF001
 
 
-def search(session, query):
-    """Songs whose artist or title matches, most viewed first.
+def search(session, query='', language='', order='views', start=0):
+    """A page of songs, as (rows, more): `more` when USDB has another page.
 
-    "Artist - Title" searches both fields at once; anything else is tried as an
-    artist and as a title.
+    "Artist - Title" searches both fields at once; other text is tried as an
+    artist and as a title. `language` is USDB's own filter, a substring match,
+    so "Russian" also finds "Russian (romanized)". No text and no language
+    is all of USDB, in `order`: views, rating or new.
     """
-    query = ' '.join(query.split())
-    if not query:
-        return []
+    query, language = ' '.join(query.split()), ' '.join(language.split())
+    base = {'language': language} if language else {}
     if ' - ' in query:
         artist, title = (part.strip() for part in query.split(' - ', 1))
-        filters = [{'interpret': artist, 'title': title}]
+        filters = [{**base, 'interpret': artist, 'title': title}]
+    elif query:
+        filters = [{**base, 'interpret': query}, {**base, 'title': query}]
     else:
-        filters = [{'interpret': query}, {'title': query}]
-    found = {}
+        filters = [base]
+    found, more = {}, False
     for content_filter in filters:
-        for song in _list(session, content_filter):
+        page = _list(session, content_filter, order, start)
+        more = more or len(page) >= SEARCH_LIMIT
+        for song in page:
             found[int(song.song_id)] = song
-    rows = sorted(found.values(), key=lambda s: -s.views)
+    rank = {'rating': lambda s: (-s.rating, -s.views),
+            'new': lambda s: -s.usdb_mtime}.get(order, lambda s: -s.views)
+    rows = sorted(found.values(), key=rank)
     return [{
         'usdbId': int(s.song_id), 'artist': s.artist, 'title': s.title,
         'language': s.language, 'year': s.year, 'edition': s.edition,
         'rating': s.rating, 'views': s.views, 'golden': s.golden_notes,
-    } for s in rows[:SEARCH_LIMIT]]
+    } for s in rows], more
 
 
 def options(song_dir):
@@ -164,7 +174,7 @@ def download(song_id, dest):
 
 def main():
     if len(sys.argv) == 3 and sys.argv[1] == 'search':
-        print(json.dumps(search(login(), sys.argv[2]), ensure_ascii=False, indent=1))
+        print(json.dumps(search(login(), sys.argv[2])[0], ensure_ascii=False, indent=1))
     elif len(sys.argv) == 4 and sys.argv[1] == 'download':
         # Marked, because the syncer's own logging shares the output.
         print(f'FOLDER {download(int(sys.argv[2]), sys.argv[3])}', flush=True)

@@ -272,7 +272,7 @@ rsync is incremental so it only moves the mp4s).
 - **The server owns the library** (since 2026-12-08, when songs started being
   added from the app). The app goes up without `songs.json`; the script then
   rescans the server's library into it, with `song-overrides.json` pushed
-  alongside so the two old overrides survive. Media is sent only with
+  alongside (empty now, but still honoured). Media is sent only with
   `--push-songs` (`--ignore-existing`, so it never replaces anything there);
   `--pull-songs` brings the server's new songs to this machine the same way.
 - **The server owns the charts.** Corrections are made on the box, so `*.txt`
@@ -404,25 +404,15 @@ drive the admin's session with a form.
 
 ## Long term: get rid of the JSON
 
-`song-overrides.json` is a stopgap. It currently holds two corrections made by
-ear:
+`song-overrides.json` is a stopgap, and is now empty. Its two corrections, made
+by ear before gapd existed (Maluma – Hawái +2634 ms, Sam Smith – Too Good At
+Goodbyes −170 ms), were written into the server's charts on 2026-12-08, with
+backups in `chart-backups`. The timing check had measured the second at
+−0.16 s on its own. **The Mac's copies of those two charts are still the old
+ones** until `deploy.sh --go --pull-charts`.
 
-```json
-{ "Maluma - Hawái": 2634, "Sam Smith - Too Good At Goodbyes": -170 }
-```
-
-These are applied on top of the chart at load, which means **UltraStar on the
-desktop still plays those two out of time**. The fix is to write them into the
-charts and drop the entry:
-
-```sh
-python3 scripts/fix_gap.py --go "Maluma - Hawái" 2634
-python3 scripts/fix_gap.py --go "Sam Smith - Too Good At Goodbyes" -170
-```
-
-`gapd` already writes through to the chart in production, so any correction
-made from now on goes straight into the file and never enters this JSON. What
-is left is the two entries above, made before it existed.
+`gapd` writes through to the chart in production, so every correction made
+since goes straight into the file and never enters this JSON.
 
 Then the long-term shape: the tuning keys write straight through to the chart
 file in dev too, `song-overrides.json` disappears, and the chart is the single

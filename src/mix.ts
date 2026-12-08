@@ -1,5 +1,5 @@
 /**
- * EXPERIMENTAL. Plays a song with its vocals at any level, from two files:
+ * Plays a song with its vocals at any level, from two files:
  * the recording and its instrumental.
  *
  * The recording is instrumental + vocals, so
@@ -11,8 +11,9 @@
  * millisecond turns it into a flanger. Two <audio> elements cannot hold that,
  * so both files are decoded whole and started on the same sample through Web
  * Audio. The price is a download and decode of both files before the first
- * note — a few seconds, and ~170 MB of decoded audio for a four-minute song —
- * which is why this is opt-in and the plain <audio> element stays the default.
+ * note — a few seconds, and ~170 MB of decoded audio for a four-minute song.
+ * Songs without an instrumental, and a mixer that fails to load, stay on the
+ * plain <audio> element.
  *
  * Implements `Playback`, which is all the Game asks of a track, and dispatches
  * `play` and `pause` like a media element so the same listeners work.

@@ -119,10 +119,6 @@ export interface Settings {
   /** Start songs on their instrumental — the recording with the vocals taken
    *  out — where there is one. M still switches either way, for that song. */
   preferInstrumental: boolean;
-  /** EXPERIMENTAL: offer the vocals at 30% as well as on and off, by playing
-   *  the recording and its instrumental together through Web Audio. Songs
-   *  with an instrumental then load both files whole before they start. */
-  quietVocals: boolean;
   /** Peak amplitude below which a window counts as silence. */
   threshold: number;
   echoCancellation: boolean;

@@ -15,7 +15,7 @@ const BESTS_KEY = 'sing.best.v1';
 const DEFAULTS: Settings = {
   deviceId: '', singerName: '', secondSinger: false, secondDeviceId: '',
   secondSingerName: '',
-  difficulty: 1, micDelay: 60, threshold: 0.05, volume: 1, preferInstrumental: false, quietVocals: false,
+  difficulty: 1, micDelay: 60, threshold: 0.05, volume: 1, preferInstrumental: false,
   echoCancellation: true, showVideo: true, practice: false, tuning: false,
 };
 
@@ -743,7 +743,7 @@ let previewFade: ReturnType<typeof setInterval> | null = null;
 let previewToken = 0;
 /** The song the preview is playing or loading, if any. */
 let previewing: SongEntry | null = null;
-/** The experimental mixer, while the preview plays a song at 30% vocals. */
+/** The mixer, while the preview plays a song at 30% vocals. */
 let previewMix: MixPlayer | null = null;
 /** Keeps the preview's video with the mixer, which has no timeupdate. */
 let previewMixSync: ReturnType<typeof setInterval> | null = null;
@@ -908,7 +908,7 @@ async function startPreview(song: SongEntry, from?: number): Promise<void> {
   showPreviewBar(song);
 
   const level = vocalsFor(song);
-  if (settings.quietVocals && level === QUIET_VOCALS && song.instrumental) {
+  if (level === QUIET_VOCALS && song.instrumental) {
     await startPreviewMix(song, token, from ?? previewStart(song), useVideo);
     return;
   }
@@ -944,7 +944,7 @@ async function startPreview(song: SongEntry, from?: number): Promise<void> {
 }
 
 /**
- * The preview at 30% vocals, through the experimental mixer: both versions
+ * The preview at 30% vocals, through the mixer: both versions
  * loaded whole and played in lockstep, so the preview is still exactly what
  * will be sung. Only ever started by asking for 30% on this song.
  */
@@ -1385,8 +1385,9 @@ async function startSong(song: SongEntry): Promise<void> {
 
   vocals = vocalsFor(song);
   showVocalsButton('sing-vocals', song, vocals);
-  // The experimental mixer, for a song it can mix; otherwise the element.
-  const mixing = settings.quietVocals && song.instrumental !== null;
+  // The mixer, for every song it can mix — that is what makes the three vocal
+  // levels instant. A song with no instrumental plays on the element.
+  const mixing = song.instrumental !== null;
   const audio = element<HTMLAudioElement>('audio');
   if (!mixing) audio.src = songUrl(song, trackFor(song, vocals));
   audio.volume = settings.volume;
@@ -1431,7 +1432,7 @@ async function startSong(song: SongEntry): Promise<void> {
 
   showScreen('sing');                     // which hides the preparing line
   const loading = element('loading');
-  loading.textContent = mixing ? 'loading both tracks (experimental)…' : 'loading the track…';
+  loading.textContent = mixing ? 'loading both tracks…' : 'loading the track…';
   loading.hidden = false;
 
   let fellBack: string | null = null;
@@ -1496,12 +1497,12 @@ function vocalsKeyText(): string {
   return `vocals down to ${Math.round(next * 100)}%`;
 }
 
-/** The in-between level the experimental mixer offers. */
+/** The in-between level the mixer offers. */
 const QUIET_VOCALS = 0.3;
 
 /**
  * How loud the vocals are in the song being sung: 1 the recording, 0 the
- * instrumental, and — with the experimental mixer on — 0.3 in between. Starts
+ * instrumental, and 0.3 in between. Starts
  * from the choice made on the preview bar, or else the "without the vocals"
  * setting; M and the button change it for this song only, and never touch the
  * setting — one press mid-song should not change how every song after it
@@ -1517,7 +1518,7 @@ let vocals = 1;
 let vocalsChoice: { id: string; level: number } | null = null;
 
 /**
- * The experimental mixer playing the current song, when there is one. Null
+ * The mixer playing the current song, when there is one. Null
  * means the plain <audio> element, which is the default and the fallback.
  */
 let mix: MixPlayer | null = null;
@@ -1528,8 +1529,9 @@ function track(): Playback & { volume: number } {
 }
 
 /** The levels the button steps through, loudest first. */
+const VOCAL_LEVELS = [1, QUIET_VOCALS, 0];
 function vocalLevels(): number[] {
-  return settings.quietVocals ? [1, QUIET_VOCALS, 0] : [1, 0];
+  return VOCAL_LEVELS;
 }
 
 function nextLevel(level: number): number {
@@ -1555,7 +1557,6 @@ function trackFor(song: SongEntry, level: number): string {
 /** What the button and the toasts call a level. */
 function vocalsLabel(level: number): string {
   if (level === 0) return 'No vocals';
-  if (!settings.quietVocals) return 'No vocals';   // the button's own name
   return `Vocals ${Math.round(level * 100)}%`;
 }
 
@@ -1571,7 +1572,7 @@ function showVocalsButton(id: string, song: SongEntry, level: number): void {
   const label = button.querySelector('.label');
   if (button.classList.contains('icon')) {
     button.title = level === 1
-      ? `Hear it — and sing it — ${settings.quietVocals ? 'with quieter vocals' : 'without the vocals'} (Shift+M)`
+      ? 'Hear it — and sing it — with quieter vocals, or none (Shift+M)'
       : `Singing it at ${vocalsLabel(level).toLowerCase()} — click to change (Shift+M)`;
     button.setAttribute('aria-label', vocalsLabel(level));
     if (label) label.textContent = level > 0 && level < 1 ? `${Math.round(level * 100)}%` : '';
@@ -1630,8 +1631,8 @@ async function togglePreviewVocals(): Promise<void> {
 let switchingTrack: Game | null = null;
 
 /**
- * Step the vocals of the song being sung: off and on, or through 30% with the
- * experimental mixer.
+ * Step the vocals of the song being sung: 100%, 30%, off — or only on and
+ * off, for a song that fell back to the <audio> element.
  *
  * On the mixer it is two gains and takes effect at once. On the <audio>
  * element it is a swap of the recording for its instrumental, or back, at the
@@ -2247,7 +2248,6 @@ function bindSettings(): void {
   const aec = element<HTMLInputElement>('aec');
   const showVideo = element<HTMLInputElement>('show-video');
   const preferInstrumental = element<HTMLInputElement>('prefer-instrumental');
-  const quietVocals = element<HTMLInputElement>('quiet-vocals');
   const practice = element<HTMLInputElement>('practice');
   const tuning = element<HTMLInputElement>('tuning-on');
 
@@ -2262,7 +2262,6 @@ function bindSettings(): void {
   aec.checked = settings.echoCancellation;
   showVideo.checked = settings.showVideo;
   preferInstrumental.checked = settings.preferInstrumental;
-  quietVocals.checked = settings.quietVocals;
   practice.checked = settings.practice;
   tuning.checked = settings.tuning;
 
@@ -2331,15 +2330,6 @@ function bindSettings(): void {
     void reopenMics();                // take effect now, not next song
   });
   showVideo.addEventListener('change', () => { settings.showVideo = showVideo.checked; saveSettings(); });
-  quietVocals.addEventListener('change', () => {
-    settings.quietVocals = quietVocals.checked;
-    saveSettings();
-    // The button's name depends on it. A song already playing keeps the
-    // player it started on; the next one picks the new setting up.
-    const song = shown[selectedIndex()];
-    if (song) showVocalsButton('preview-vocals', song, vocalsFor(song));
-    if (currentSong) showVocalsButton('sing-vocals', currentSong, vocals);
-  });
   preferInstrumental.addEventListener('change', () => {
     settings.preferInstrumental = preferInstrumental.checked;
     saveSettings();

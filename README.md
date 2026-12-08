@@ -235,23 +235,51 @@ sung twice is not paid for twice.
 ## Singing without the vocals
 
 Songs with a **struck-through microphone** on their card have an instrumental:
-the same recording with the singer removed.
+the same recording with the singer removed. For those the vocals come in three
+levels — **100%, 30% and off** — and the vocals button and **M** step through
+them.
 
 Select one and the bar at the bottom has a struck-through microphone button
 beside **+** and **&asymp;** (or press Shift+M). The three buttons on that bar
 are icons with the words on hover: labelled, they crowded out the name of the
-song they belong to. The preview switches to the instrumental, because the
-preview is meant to be what you are about to sing, and the song starts that
-way. Moving to another song forgets it.
+song they belong to; at 30% the button shows the number, since the icon alone
+would look like off. The preview plays the level chosen, because the preview is
+meant to be what you are about to sing, and the song starts that way. Moving to
+another song forgets it.
 
-While singing, **M** or the same button beside **Finish** switches the track at
-the same moment of the song; press again for the original.
+While singing, **M** or the same button beside **Finish** changes the level at
+once, mid-line if need be.
 
-**Start songs without the vocals**, in Settings, makes the instrumental the
-default wherever there is one: the button starts lit. The button and M still
-switch either way, for that song only — one press does not change how every
-song after it starts. A
-song without an instrumental just plays the recording.
+**Start songs without the vocals**, in Settings, makes "off" the default
+wherever there is an instrumental: the button starts lit. The button and M
+still step either way, for that song only — one press does not change how every
+song after it starts. A song without an instrumental just plays the recording.
+
+### How the levels work
+
+The recording is instrumental + vocals, so playing `recording × g +
+instrumental × (1 − g)` gives the vocals at level `g` with nothing new to
+generate. But the two share the whole band, so they have to play in lockstep:
+a millisecond of drift turns the band into a flanger. Two `<audio>` elements
+cannot hold that, so `src/mix.ts` decodes both files whole and starts them on
+the same sample through Web Audio, and the level is two gains — which is why
+the steps are instant.
+
+What it costs:
+
+- A song with an instrumental downloads and decodes **both** files before it
+  starts (about 11 MB, a few seconds on household wifi), and holds ~170 MB of
+  decoded audio while it plays.
+- The preview streams one file on the `<audio>` element, as it always did, and
+  only loads both when 30% is chosen for that song.
+- Web Audio may reach the speakers a little earlier or later than the
+  `<audio>` element did, so the microphone delay may want a nudge.
+- If the mixer fails to load, the song plays on the `<audio>` element instead
+  and says so. There the button is on and off only, and a switch swaps the
+  file — a gap of a fraction of a second, with the game's clock held while the
+  new file loads so nothing is scored against the moment the element reads 0.
+
+### Making the instrumentals
 
 The instrumental is a separate file beside the original, which is never
 touched: `<audio name> [INSTR].mp3`, the suffix UltraStar song packs use. A
@@ -267,37 +295,6 @@ It skips songs that already have one, so it can be stopped and restarted.
 About a minute per song on a 12-core CPU. The script's docstring has the
 install line and says why the MP3 is encoded by ffmpeg and not Demucs: Demucs's
 own encoder leaves the result 25 ms behind the original.
-
-The switch is a gap of a fraction of a second, not a fade: the game's clock is
-held while the new file loads, so nothing is scored against the moment the
-element reads 0.
-
-### Experimental: vocals at 30%
-
-Off by default. **Experimental: vocals at 30%** in Settings makes the button
-and M step through **Vocals 100% → Vocals 30% → No vocals**.
-
-The recording is instrumental + vocals, so playing `recording × g +
-instrumental × (1 − g)` gives the vocals at level `g` with nothing new to
-generate. But the two share the whole band, so they have to play in lockstep:
-a millisecond of drift turns the band into a flanger. Two `<audio>` elements
-cannot hold that, so `src/mix.ts` decodes both files whole and starts them on
-the same sample through Web Audio, and the level is two gains — which is why,
-once a song is on it, the steps are instant.
-
-What it costs, and why it is opt-in:
-
-- With it on, a song with an instrumental downloads and decodes **both**
-  files before it starts (about 11 MB, a few seconds on household wifi), and
-  holds ~170 MB of decoded audio while it plays. Songs without an instrumental
-  are unaffected.
-- The preview only uses the mixer when 30% is chosen for that song.
-- Web Audio may reach the speakers a little earlier or later than the
-  `<audio>` element did, so the microphone delay may want a nudge.
-- If the mixer fails to load, the song plays on the plain element instead and
-  says so.
-
-With it off, nothing of this runs: the element plays one file, as above.
 
 ## Fixing a song whose words are out of time
 
@@ -408,7 +405,7 @@ against the `.mp3`, which is what UltraStar does too.
     src/parser.ts               UltraStar .txt chart parser
     src/pitch-processor.ts      AudioWorklet pitch detector (CAMDF)
     src/mic.ts                  getUserMedia + worklet plumbing
-    src/mix.ts                  EXPERIMENTAL: recording + instrumental in lockstep, for vocals at 30%
+    src/mix.ts                  recording + instrumental in lockstep, for vocals at 100%, 30% or off
     src/scorer.ts               one singer's scoring; a Game holds one per player
     src/game.ts                 clock, media, canvas rendering
     src/main.ts                 song browser, previews, settings, screens
@@ -431,8 +428,6 @@ against the `.mp3`, which is what UltraStar does too.
 
 ## Not done yet
 
-- Vocals at 30% is experimental and opt-in (see **Singing without the
-  vocals**); the plain player is all-or-nothing.
 - Duets: the one duet chart in the library is sung as the P1 part only.
 - Rap notes (`R`/`G`) are scored like normal notes rather than ignoring pitch.
 - One singer at a time; no profiles or high-score table.

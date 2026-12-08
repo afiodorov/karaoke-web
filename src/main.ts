@@ -2,6 +2,8 @@ import './style.css';
 import { parseChart } from './parser';
 import { Mic } from './mic';
 import { Game, noteName, playerColour } from './game';
+import { reach, singable, spanOf } from './range';
+import type { Reach, Voice } from './range';
 import { MANIFEST_VERSION } from './types';
 import type { Difficulty, Manifest, Settings, SongEntry, SongResult } from './types';
 
@@ -413,6 +415,98 @@ function renderLanguages(): void {
   }
 }
 
+/* ------------------------------ voice range ----------------------------- */
+
+/** The notes the detector itself covers, C2 to C6 — see `scorer.ts`. Offering
+ *  anything outside that would be offering to match something it cannot
+ *  hear. The note namer counts halftones from C2, hence the subtraction. */
+const VOICE_FLOOR = 36;
+const VOICE_CEILING = 84;
+const midiName = (midi: number): string => noteName(midi - VOICE_FLOOR);
+
+let voiceLow: number | null = null;
+let voiceHigh: number | null = null;
+/** Semitones of give at each end. Two is about a comfortable stretch. */
+let voiceSlack = 2;
+let anyOctave = false;
+
+/** The range being asked for, or null while neither end has been set. */
+function chosenVoice(): Voice | null {
+  if (voiceLow === null && voiceHigh === null) return null;
+  return {
+    low: voiceLow ?? Number.NEGATIVE_INFINITY,
+    high: voiceHigh ?? Number.POSITIVE_INFINITY,
+  };
+}
+
+/** How a song sits in the chosen range, or null when none is chosen. */
+function songReach(song: SongEntry): Reach | null {
+  const voice = chosenVoice();
+  return voice ? reach(spanOf(song), voice, anyOctave) : null;
+}
+
+/** How the chosen range reads in words, for the empty screen. */
+function voiceWords(): string {
+  if (voiceLow !== null && voiceHigh !== null) return `${midiName(voiceLow)}–${midiName(voiceHigh)}`;
+  if (voiceLow !== null) return `${midiName(voiceLow)} and up`;
+  if (voiceHigh !== null) return `${midiName(voiceHigh)} and down`;
+  return '';
+}
+
+function fillNotes(select: HTMLSelectElement, chosen: number | null): void {
+  select.textContent = '';
+  const any = document.createElement('option');
+  any.value = '';
+  any.textContent = 'Any';
+  select.append(any);
+  for (let midi = VOICE_FLOOR; midi <= VOICE_CEILING; midi += 1) {
+    const option = document.createElement('option');
+    option.value = String(midi);
+    option.textContent = midiName(midi);
+    select.append(option);
+  }
+  select.value = chosen === null ? '' : String(chosen);
+}
+
+/**
+ * The range row. Two selects reading "Any" and nothing else until one of them
+ * is used: the give-and-take, the octave switch and the way out only mean
+ * something once there is a range to apply them to.
+ */
+function renderVoice(): void {
+  const on = chosenVoice() !== null;
+  fillNotes(element<HTMLSelectElement>('range-low'), voiceLow);
+  fillNotes(element<HTMLSelectElement>('range-high'), voiceHigh);
+  const slack = element<HTMLSelectElement>('range-slack');
+  slack.value = String(voiceSlack);
+  slack.hidden = !on;
+  const octave = element<HTMLButtonElement>('range-octave');
+  octave.hidden = !on;
+  octave.className = anyOctave ? 'chip on' : 'chip';
+  octave.setAttribute('aria-pressed', String(anyOctave));
+  element('range-clear').hidden = !on;
+  element('voice').dataset.on = on ? 'yes' : 'no';
+}
+
+function clearVoice(): void {
+  voiceLow = null;
+  voiceHigh = null;
+  anyOctave = false;
+}
+
+/**
+ * Take a song's own range as the voice: the honest way to ask "what else can
+ * I sing?", since the song you just got through is the one piece of evidence
+ * about your range that nobody has to guess at.
+ */
+function voiceFromSong(song: SongEntry): void {
+  const span = spanOf(song);
+  voiceLow = Math.max(VOICE_FLOOR, Math.min(VOICE_CEILING, span.low));
+  voiceHigh = Math.max(VOICE_FLOOR, Math.min(VOICE_CEILING, span.high));
+  renderVoice();
+  renderGrid();
+}
+
 /**
  * Did the keyboard put the focus here, rather than the mouse? That is exactly
  * what `:focus-visible` means. Browsers that have never heard of it throw on
@@ -430,6 +524,8 @@ function keyboardFocus(card: HTMLElement): boolean {
 function wanted(song: SongEntry): boolean {
   if (chosenLanguages.size > 0
     && !languagesOf(song).some((name) => chosenLanguages.has(name))) return false;
+  const voice = chosenVoice();
+  if (voice && !singable(spanOf(song), voice, voiceSlack, anyOctave)) return false;
   if (!searchTerm) return true;
   return `${song.artist} ${song.title} ${song.language}`.toLowerCase().includes(searchTerm);
 }
@@ -479,6 +575,17 @@ function songCard(song: SongEntry, index: number): HTMLButtonElement {
     const range = document.createElement('span');
     range.textContent = `${noteName(song.minTone + 24)}–${noteName(song.maxTone + 24)}`;
     tags.append(range);
+  }
+  // Reachable, but only once it moves: worth saying on the card, or "any
+  // octave" would quietly list songs nobody can sing as written.
+  const octaves = songReach(song)?.octaves ?? 0;
+  if (octaves !== 0) {
+    const shift = document.createElement('span');
+    const way = octaves < 0 ? 'down' : 'up';
+    shift.textContent = Math.abs(octaves) === 1
+      ? `an octave ${way}`
+      : `${Math.abs(octaves)} octaves ${way}`;
+    tags.append(shift);
   }
   // Half the words of a duet are the other singer's part, and this app sings
   // the first one. Better said on the card than discovered mid-song.
@@ -531,18 +638,23 @@ function nothingFound(): HTMLElement {
   const empty = document.createElement('div');
   empty.className = 'empty';
   const languages = [...chosenLanguages].join(' and ');
+  const voice = voiceWords();
   const said = document.createElement('p');
-  said.textContent = searchTerm && languages
-    ? `Nothing matches “${searchTerm}” in ${languages}.`
-    : searchTerm ? `Nothing matches “${searchTerm}”.`
-      : `No songs in ${languages || 'this library'}.`;
+  said.textContent = voice && !searchTerm && !languages
+    ? `Nothing in this library sits in ${voice}${anyOctave ? ', even an octave away' : ''}.`
+    : searchTerm && languages
+      ? `Nothing matches “${searchTerm}” in ${languages}.`
+      : searchTerm ? `Nothing matches “${searchTerm}”.`
+        : `No songs in ${languages || 'this library'}.`;
   const clear = document.createElement('button');
   clear.textContent = 'Clear the search and the filters';
   clear.addEventListener('click', () => {
     chosenLanguages.clear();
+    clearVoice();
     searchTerm = '';
     element<HTMLInputElement>('search').value = '';
     renderLanguages();
+    renderVoice();
     renderGrid();
   });
   empty.append(said, clear);
@@ -897,7 +1009,8 @@ function browseKey(event: KeyboardEvent): boolean {
   // their jobs behind Shift on this screen; everywhere else they are as they
   // were. Space is not a character here — it hushes the preview.
   if (event.key === '/' || (event.key.length === 1 && event.key !== ' '
-    && !(event.shiftKey && (event.key === 'S' || event.key === 'F' || event.key === 'M')))) {
+    && !(event.shiftKey && (event.key === 'S' || event.key === 'F' || event.key === 'M'
+      || event.key === 'R')))) {
     const search = element<HTMLInputElement>('search');
     event.preventDefault();
     if (event.key !== '/') {
@@ -948,6 +1061,14 @@ function browseKey(event: KeyboardEvent): boolean {
       event.preventDefault();
       void togglePreviewVocals();
       return true;
+    case 'R': {
+      // Shift+R: the songs that fit inside this one's range.
+      const song = shown[selectedIndex()];
+      if (!song) return false;
+      event.preventDefault();
+      voiceFromSong(song);
+      return true;
+    }
     case 'Escape':
       if (selectedId === null) return false;
       event.preventDefault();
@@ -1266,6 +1387,13 @@ function showVocalsButton(id: string, song: SongEntry, off: boolean): void {
   const button = element<HTMLButtonElement>(id);
   button.hidden = !song.instrumental;
   button.setAttribute('aria-pressed', String(off));
+  // The button on the preview bar is an icon now, so its state has to live in
+  // the words that come up on hover as well as in the colour.
+  if (button.classList.contains('icon')) {
+    button.title = off
+      ? 'Singing the no-vocals version — click for the original (Shift+M)'
+      : 'Hear it — and sing it — without the vocals (Shift+M)';
+  }
 }
 
 /**
@@ -2067,6 +2195,40 @@ async function main(): Promise<void> {
   });
   element('to-list').addEventListener('click', () => { stopSong(); showScreen('browse'); });
   element('next-up').addEventListener('click', startNextUp);
+  element('preview-range').addEventListener('click', () => {
+    const song = shown[selectedIndex()];
+    if (song) voiceFromSong(song);
+  });
+  const low = element<HTMLSelectElement>('range-low');
+  const high = element<HTMLSelectElement>('range-high');
+  low.addEventListener('change', () => {
+    voiceLow = low.value ? Number(low.value) : null;
+    // A bottom above the top is nobody's voice; the end just set is the one
+    // that was meant.
+    if (voiceLow !== null && voiceHigh !== null && voiceLow > voiceHigh) voiceHigh = null;
+    renderVoice();
+    renderGrid();
+  });
+  high.addEventListener('change', () => {
+    voiceHigh = high.value ? Number(high.value) : null;
+    if (voiceLow !== null && voiceHigh !== null && voiceHigh < voiceLow) voiceLow = null;
+    renderVoice();
+    renderGrid();
+  });
+  element<HTMLSelectElement>('range-slack').addEventListener('change', (event) => {
+    voiceSlack = Number((event.target as HTMLSelectElement).value);
+    renderGrid();
+  });
+  element('range-octave').addEventListener('click', () => {
+    anyOctave = !anyOctave;
+    renderVoice();
+    renderGrid();
+  });
+  element('range-clear').addEventListener('click', () => {
+    clearVoice();
+    renderVoice();
+    renderGrid();
+  });
   element('queue-add').addEventListener('click', () => {
     const song = shown[selectedIndex()];
     if (song) enqueue(song);
@@ -2216,6 +2378,7 @@ async function main(): Promise<void> {
   }
   songs = manifest.songs;
   renderLanguages();
+  renderVoice();
   renderQueue();
   renderGrid();
 }

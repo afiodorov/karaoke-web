@@ -22,7 +22,22 @@
     </header>
     <div class="filters">
       <div id="languages" class="chips"></div>
-      <span class="filter-hint">Arrows preview &middot; Enter sings &middot; Shift+Enter queues &middot; Shift+M no vocals &middot; type to search</span>
+      <div id="voice" class="voice">
+        <label for="range-low">Voice</label>
+        <select id="range-low" aria-label="the lowest note you sing"></select>
+        <span class="to">to</span>
+        <select id="range-high" aria-label="the highest note you sing"></select>
+        <select id="range-slack" aria-label="how close is close enough" hidden>
+          <option value="0">exactly</option>
+          <option value="1">&plusmn;1</option>
+          <option value="2" selected>&plusmn;2</option>
+          <option value="4">&plusmn;4</option>
+        </select>
+        <button id="range-octave" class="chip" aria-pressed="false" hidden
+          title="Include songs that fit once you sing them an octave up or down — which scores just the same">any octave</button>
+        <button id="range-clear" class="chip" hidden>clear</button>
+      </div>
+      <span class="filter-hint">Arrows preview &middot; Enter sings &middot; Shift+Enter queues &middot; Shift+M no vocals &middot; Shift+R my range &middot; type to search</span>
     </div>
     <div id="queue" class="queue" hidden></div>
   </div>
@@ -31,9 +46,13 @@
   <div id="preview-bar" class="preview-bar" hidden>
     <span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>
     <span id="preview-song" class="preview-song"></span>
-    <button id="queue-add" class="chip">+ Queue</button>
-    <button id="preview-vocals" class="chip vocals-toggle" aria-pressed="false"
-      title="Hear it — and sing it — without the vocals (Shift+M)" hidden><span class="no-vocals-icon" aria-hidden="true"></span> No vocals</button>
+    <button id="queue-add" class="chip icon" aria-label="Queue it"
+      title="Queue it — sing it after this one (Shift+Enter)">+</button>
+    <button id="preview-range" class="chip icon" aria-label="Songs in this range"
+      title="Songs that fit inside this one's range (Shift+R)">&asymp;</button>
+    <button id="preview-vocals" class="chip icon vocals-toggle" aria-pressed="false"
+      aria-label="No vocals"
+      title="Hear it — and sing it — without the vocals (Shift+M)" hidden><span class="no-vocals-icon" aria-hidden="true"></span></button>
     <span id="preview-hint" class="preview-hint">Enter to sing &middot; Space to hush</span>
   </div>
   <audio id="preview-audio"></audio>

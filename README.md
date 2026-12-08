@@ -52,6 +52,20 @@ that sings in two languages wants; **All** clears them. A song tagged
 `Spanish, English` appears under both, and `Russian (romanized)` sits under
 plain Russian.
 
+**Songs you can actually sing.** Beside the chips, **Voice** takes the lowest
+and highest note you are happy with and hides everything that does not fit.
+Either end can stay on *Any*. Two more controls appear once it is set: how
+much to let through at each end — exactly, ±1, ±2 or ±4 semitones — and **any
+octave**, which also keeps the songs that fit once you sing them an octave up
+or down. That is not a cheat: the scorer compares pitch *classes*, so a line
+sung an octave below the record scores exactly the same, and those cards say
+**an octave down** so you know before you start.
+
+The quick way in is the **&asymp;** button on the preview bar, or **Shift+R**:
+it takes the range of the song you have landed on and shows everything that
+fits inside it. Sing one song well, press it, and the list becomes the songs
+in your range. **clear** puts the whole library back.
+
 Then let the arrow keys do the choosing:
 
 | key | what it does |
@@ -59,7 +73,8 @@ Then let the arrow keys do the choosing:
 | &larr; &uarr; &rarr; &darr; | move along the covers. Whatever you land on starts playing quietly behind the list — the track from where the singing starts, with its music video if it has one |
 | Enter | sing the song you have landed on |
 | Space | hush the previews, or turn them back on. It sticks, so a quiet hunt stays quiet |
-| Shift+M | the **No vocals** button: hear the preview without the vocals, and sing it that way |
+| Shift+M | the **no-vocals** button: hear the preview without the vocals, and sing it that way |
+| Shift+R | the **&asymp;** button: show the songs that fit inside this one's range |
 | Home / End | the first or last song in the list |
 | Esc | put the preview away |
 | &darr; / Enter | from the search box, straight into the list |
@@ -72,7 +87,8 @@ preselected sings it straight away.
 a name can be typed from the grid without reaching for the mouse, and `/`
 focuses the box without typing anything. That costs the two single-letter
 shortcuts on this screen only — **Shift+S** opens Settings, **Shift+F** goes
-full screen and **Shift+M** takes the vocals out here, because `s` and `f` now belong to "Shakira" and "Fallin'".
+full screen, **Shift+M** takes the vocals out and **Shift+R** filters by this
+song's range, because `s` and `f` now belong to "Shakira" and "Fallin'".
 While singing they are plain `S` and `F` as they always were.
 
 **Shift+Enter queues a song** — or the **+ Queue** button on the bar at the
@@ -220,8 +236,10 @@ sung twice is not paid for twice.
 Songs with a **struck-through microphone** on their card have an instrumental:
 the same recording with the singer removed.
 
-Select one and the bar at the bottom has a **No vocals** button beside
-**+ Queue** (or Shift+M). The preview switches to the instrumental, because the
+Select one and the bar at the bottom has a struck-through microphone button
+beside **+** and **&asymp;** (or press Shift+M). The three buttons on that bar
+are icons with the words on hover: labelled, they crowded out the name of the
+song they belong to. The preview switches to the instrumental, because the
 preview is meant to be what you are about to sing, and the song starts that
 way. Moving to another song forgets it.
 

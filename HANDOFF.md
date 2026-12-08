@@ -133,7 +133,19 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   a different measurement. Note the consequence: the figure cannot move while
   Settings is open, since `update` does not run while paused.
 
-255 tests, run against the real library. `npm run check` is types + tests.
+- **`hidden` loses to any `display` in the stylesheet.** `.chip` is
+  `display: inline-flex`, so a chip with the `hidden` attribute stayed on
+  screen; the vocals toggle already had a one-class patch for this, and
+  `.chip[hidden]` now covers the lot. Worth remembering for the next
+  component that is hidden by attribute.
+- **Octaves are free, musically.** The scorer folds the sung pitch into the
+  target note's octave, so singing a line an octave down scores the same.
+  That is what makes "any octave" in the voice filter honest rather than a
+  fudge — and why those cards carry "an octave down": the song is reachable,
+  but not as written. `src/range.ts` holds the arithmetic, away from the DOM
+  so it can be tested; strain is the worse end, never the two ends summed.
+
+265 tests, run against the real library. `npm run check` is types + tests.
 
 ## Next: duet parts
 

@@ -1132,6 +1132,20 @@ function browseKey(event: KeyboardEvent): boolean {
     search.focus();
     return true;
   }
+  // And Backspace takes the last letter off, so a filter can be undone from
+  // the grid without reaching for the box first. The box keeps focus, so the
+  // next Backspace is its own.
+  if (event.key === 'Backspace') {
+    const search = element<HTMLInputElement>('search');
+    event.preventDefault();
+    if (search.value) {
+      search.value = search.value.slice(0, -1);
+      searchTerm = search.value.trim().toLowerCase();
+      renderGrid();
+    }
+    search.focus();
+    return true;
+  }
 
   switch (event.key) {
     case 'ArrowRight': event.preventDefault(); return nudge(1);

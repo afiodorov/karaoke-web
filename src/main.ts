@@ -1388,7 +1388,11 @@ async function startSong(song: SongEntry): Promise<void> {
 
   let chart;
   try {
-    const response = await fetch(songUrl(song, song.txt));
+    // no-cache: kept, but checked with the server every time. The library is
+    // served with a week's max-age, which suits audio and video; a chart
+    // edited on the server (a gap fix) would otherwise go on playing the old
+    // timing in every browser that had sung it that week.
+    const response = await fetch(songUrl(song, song.txt), { cache: 'no-cache' });
     if (!response.ok) throw new Error(`the chart returned ${response.status}`);
     chartText = await response.text();
     gapOffset = gapOffsetFor(song);
@@ -2666,7 +2670,9 @@ async function main(): Promise<void> {
     }
   });
 
-  const manifest = await (await fetch('songs.json')).json() as Manifest;
+  // Checked every load, for the same reason: it changes whenever a song is
+  // added or a gap moves.
+  const manifest = await (await fetch('songs.json', { cache: 'no-cache' })).json() as Manifest;
   if (manifest.version !== MANIFEST_VERSION) {
     throw new Error(
       `songs.json is version ${manifest.version}, this build expects ${MANIFEST_VERSION}. Re-run: npm run songs`,

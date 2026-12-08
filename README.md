@@ -378,6 +378,14 @@ change applies at once, mid-song, without restarting the track.
   Settings pauses it, so the same microphone sampled there is the room on its
   own. If the two levels match, it is the room, and the noise gate is the
   setting that will help.
+- **Hear yourself** — your own voice back through the speakers, the way a
+  karaoke machine does it. Off by default, and deliberately: a microphone and
+  a speaker in one room feed back, so this is for headphones, or a microphone
+  well away from the speakers. Echo cancellation on helps, because what the
+  canceller removes it cannot howl with. Settings measures the round trip and
+  says what it will sound like — under about 30 ms you will not hear it, and
+  a Bluetooth speaker will be far enough behind to put you off. It takes
+  effect on the song already playing.
 - **Noise gate** — raise it in a loud room, lower it for a quiet singer.
 - **Practice mode** — no microphone, no scoring.
 

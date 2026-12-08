@@ -121,6 +121,11 @@ export interface Settings {
   preferInstrumental: boolean;
   /** Peak amplitude below which a window counts as silence. */
   threshold: number;
+  /** Foldback: how much of the singer's own microphone goes back through the
+   *  speakers, 0..1. 0 is off, and off is the default — a microphone and a
+   *  speaker in one room feed back, and only the room can say whether these
+   *  two do. */
+  monitor: number;
   echoCancellation: boolean;
   showVideo: boolean;
   practice: boolean;

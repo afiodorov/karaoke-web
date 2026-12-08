@@ -16,6 +16,7 @@ const DEFAULTS: Settings = {
   deviceId: '', singerName: '', secondSinger: false, secondDeviceId: '',
   secondSingerName: '',
   difficulty: 1, micDelay: 60, threshold: 0.05, volume: 1, preferInstrumental: false,
+  monitor: 0,
   echoCancellation: true, showVideo: true, practice: false, tuning: false,
 };
 
@@ -121,6 +122,7 @@ async function openMic(player: number): Promise<MicAttempt> {
       deviceId: deviceIdFor(player),
       echoCancellation: settings.echoCancellation,
       threshold: settings.threshold,
+      monitor: settings.monitor,
     });
     return { mic, problem: null };
   } catch (error) {
@@ -1973,6 +1975,7 @@ async function applyMicDevice(player: number): Promise<void> {
   game.setMic(opened.mic, player);
   showMicState();
   showEchoState();
+  showMonitorState();
 }
 
 /* --------------------------- cancelling echo ---------------------------- */
@@ -2004,6 +2007,37 @@ async function reopenMics(): Promise<void> {
   // reopening threw it away. Leaving it on screen would be a verdict about a
   // microphone that no longer exists.
   void showLeak();
+}
+
+/** "off", or how much of it is coming back. */
+function monitorWords(level: number): string {
+  return level === 0 ? 'off' : `${Math.round(level * 100)}%`;
+}
+
+/**
+ * What hearing yourself is actually going to be like here.
+ *
+ * The delay decides it, and the browser knows: the time already in the audio
+ * graph plus the time the output device takes. Past about 30 ms a singer
+ * hears their own voice as a slap and sings worse for it, and a Bluetooth
+ * speaker is several times that — which is the one thing a karaoke machine's
+ * analogue foldback never had to warn anybody about.
+ */
+function showMonitorState(): void {
+  const state = element('monitor-state');
+  if (settings.monitor === 0) {
+    state.textContent = '';
+    return;
+  }
+  const delay = micAttempts.find((attempt) => attempt.mic)?.mic?.monitorDelay ?? null;
+  if (delay === null) {
+    state.textContent = 'It starts when a song does.';
+    return;
+  }
+  const verdict = delay <= 30 ? 'you will not hear that'
+    : delay <= 60 ? 'a slight slap, but singable'
+      : 'far enough behind to put you off — a wired speaker or wired headphones fix it';
+  state.textContent = `Round trip ${delay} ms: ${verdict}.`;
 }
 
 /** What the browser is doing about echo on this microphone, in two words. */
@@ -2077,6 +2111,14 @@ function leakVerdict(withMusic: number, room: number): string {
 async function showLeak(): Promise<void> {
   const leak = element('aec-leak');
   const token = (roomToken += 1);
+  if (settings.monitor > 0) {
+    // The speakers are playing this microphone on purpose. Anything measured
+    // now is that, not the backing track.
+    leak.textContent = 'Hearing yourself is on, so the speakers are playing '
+      + 'your microphone on purpose — there is no telling the backing track '
+      + 'from that. Turn it off to measure.';
+    return;
+  }
   const singing = micAttempts.map((attempt, player) =>
     (attempt.mic && game ? game.heardWhileQuiet(player) : null));
   if (singing.every((level) => level === null)) {
@@ -2145,6 +2187,7 @@ function openSettings(): void {
   void fillDevices().then(() => {
     element<HTMLDialogElement>('settings').showModal();
     showEchoState();
+    showMonitorState();
     void showLeak();                  // the song is paused now: that is the room
   });
 }
@@ -2317,6 +2360,18 @@ function bindSettings(): void {
     settings.micDelay = Number(delay.value);
     element('delay-out').textContent = `${settings.micDelay} ms`;
     saveSettings();
+  });
+  const monitor = element<HTMLInputElement>('monitor');
+  monitor.value = String(settings.monitor);
+  element('monitor-out').textContent = monitorWords(settings.monitor);
+  monitor.addEventListener('input', () => {
+    settings.monitor = Number(monitor.value);
+    element('monitor-out').textContent = monitorWords(settings.monitor);
+    // A gain, not a constraint: this lands on the song in progress without
+    // reopening anything. The echo canceller next door is the other story.
+    for (const attempt of micAttempts) attempt.mic?.setMonitor(settings.monitor);
+    saveSettings();
+    showMonitorState();
   });
   threshold.addEventListener('input', () => {
     settings.threshold = Number(threshold.value);

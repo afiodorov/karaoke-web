@@ -7,12 +7,16 @@ export interface MicOptions {
   deviceId?: string;
   echoCancellation?: boolean;
   threshold?: number;
+  /** Foldback: how much of this microphone to put back through the speakers,
+   *  0 for none. */
+  monitor?: number;
 }
 
 export class Mic implements PitchSource {
   private context: AudioContext | null = null;
   private stream: MediaStream | null = null;
   private node: AudioWorkletNode | null = null;
+  private monitorGain: GainNode | null = null;
   private tone = -1;
   private toneAbs = -1;
   private lastValidAt = 0;
@@ -24,7 +28,9 @@ export class Mic implements PitchSource {
     return all.filter((device) => device.kind === 'audioinput');
   }
 
-  async start({ deviceId, echoCancellation = true, threshold = 0.05 }: MicOptions = {}): Promise<this> {
+  async start({
+    deviceId, echoCancellation = true, threshold = 0.05, monitor = 0,
+  }: MicOptions = {}): Promise<this> {
     const audio: MediaTrackConstraints = {
       echoCancellation,
       noiseSuppression: false,
@@ -42,7 +48,7 @@ export class Mic implements PitchSource {
     // deploy, say. Without this the tracks stay live and unreachable, and the
     // browser's recording indicator stays lit for the rest of the session.
     try {
-      await this.connect(threshold);
+      await this.connect(threshold, monitor);
     } catch (error) {
       this.stop();
       throw error;
@@ -103,7 +109,7 @@ export class Mic implements PitchSource {
     return able ? able.includes(true) : null;
   }
 
-  private async connect(threshold: number): Promise<void> {
+  private async connect(threshold: number, monitor: number): Promise<void> {
     if (!this.stream) throw new Error('no microphone stream');
     this.context = new AudioContext();
     await this.context.audioWorklet.addModule(workletUrl);
@@ -125,10 +131,39 @@ export class Mic implements PitchSource {
     const silence = this.context.createGain();
     silence.gain.value = 0;
     source.connect(this.node).connect(silence).connect(this.context.destination);
+
+    // Foldback — the singer's own voice in the speakers — is its own branch
+    // off the source, NOT that gain turned up: `PitchProcessor.process`
+    // reads its input and never writes an output, so the worklet's side of
+    // the graph carries silence however far it is opened.
+    this.monitorGain = this.context.createGain();
+    this.monitorGain.gain.value = monitor;
+    source.connect(this.monitorGain).connect(this.context.destination);
   }
 
   setThreshold(threshold: number): void {
     this.node?.port.postMessage({ threshold });
+  }
+
+  /** How much of this microphone goes back through the speakers. */
+  setMonitor(level: number): void {
+    if (!this.monitorGain || !this.context) return;
+    // Ramped, not stepped: a jump in gain is a click in the speakers.
+    this.monitorGain.gain.setTargetAtTime(level, this.context.currentTime, 0.02);
+  }
+
+  /**
+   * Milliseconds between singing a note and hearing it back, as the browser
+   * reckons it: the time already in the audio graph plus the time the output
+   * device takes. Past about 30 ms a singer hears it as a slap, and Bluetooth
+   * speakers are an order of magnitude worse than that. null when the browser
+   * will not say.
+   */
+  get monitorDelay(): number | null {
+    if (!this.context) return null;
+    const output = (this.context as AudioContext & { outputLatency?: number }).outputLatency;
+    if (typeof output !== 'number' || !Number.isFinite(output)) return null;
+    return Math.round((this.context.baseLatency + output) * 1000);
   }
 
   currentTone(maxAgeMs = 120): number {
@@ -142,6 +177,7 @@ export class Mic implements PitchSource {
   }
 
   stop(): void {
+    this.monitorGain = null;
     this.stream?.getTracks().forEach((track) => track.stop());
     void this.context?.close();
     this.context = null;

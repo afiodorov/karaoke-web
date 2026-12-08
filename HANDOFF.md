@@ -146,6 +146,19 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   but not as written. `src/range.ts` holds the arithmetic, away from the DOM
   so it can be tested; strain is the worse end, never the two ends summed.
 
+- **The pitch worklet emits nothing.** `PitchProcessor.process` reads its
+  input and never writes an output, so the zero gain hanging off it is not a
+  mute you can turn up — open it to 1 and the speakers get silence. Foldback
+  ("hear yourself") is therefore its own branch straight off the
+  `MediaStreamAudioSourceNode`. Verified by instrumenting `AudioNode.connect`
+  in the page: source → worklet → gain 0 → destination, and source → gain
+  0.5 → destination, side by side.
+- **A gain applies live; a constraint does not.** Foldback is a `GainNode`,
+  so the slider reaches a song in progress with no reopening — checked by
+  counting `getUserMedia` calls across a slider move (1 → 1). The echo
+  canceller, two rows up in the same dialog, is a capture constraint and has
+  to reopen the stream. Same dialog, opposite mechanics.
+
 265 tests, run against the real library. `npm run check` is types + tests.
 
 ## Next: duet parts

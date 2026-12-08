@@ -801,7 +801,7 @@ export class Game {
       ...(this.vocalsKey ? [['M', this.vocalsKey] as [string, string]] : []),
       ['S', 'settings — microphones and names'],
       ['F', 'full screen'],
-      ['Esc', 'finish and show the score'],
+      ['Backspace', 'finish and show the score (Esc too)'],
     ];
     const size = Math.round(h * 0.024);
     const step = size * 1.75;

@@ -1794,7 +1794,7 @@ function showResult(results: SongResult[], stoppedEarly = false): void {
   toList.className = next === undefined ? 'primary' : 'ghost';
   if (next) nextUp.textContent = `Next: ${next.artist} — ${next.title}`;
   element('result-keys').textContent = next
-    ? 'Enter sings the next one · R sings this again · Esc picks another song'
+    ? 'Enter sings the next one · R sings this again · Backspace picks another song'
     : 'Enter picks another song · R sings it again';
 
   showScreen('result');
@@ -2545,7 +2545,10 @@ async function main(): Promise<void> {
       if (currentSong) void startSong(currentSong);
       return;
     }
-    if (event.key === 'Escape') {
+    // Backspace does what Esc does. Esc is the browser's in full screen
+    // (Safari will not lend it), Backspace never is.
+    if (event.key === 'Escape' || event.key === 'Backspace') {
+      if (singing || onResult) event.preventDefault();
       if (singing && game) endSongEarly();   // show what was scored first
       else if (singing || onResult) {
         stopSong();

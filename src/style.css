@@ -349,7 +349,7 @@ dialog input[type="range"] { padding: 0; }
 /* What the browser actually did with the echo setting, and what the
    microphone is actually picking up. Outside the label, so reading it cannot
    toggle the checkbox. */
-dialog .readout { margin: 6px 0 0 26px; display: flex; flex-direction: column; gap: 3px; }
+dialog .readout { margin: 6px 0 14px 26px; display: flex; flex-direction: column; gap: 3px; }
 dialog .readout small { font-size: 12px; line-height: 1.45; color: var(--muted); }
 dialog .readout small:empty { display: none; }
 

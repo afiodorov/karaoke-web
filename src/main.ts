@@ -1678,6 +1678,10 @@ let roomToken = 0;
 async function reopenMics(): Promise<void> {
   await Promise.all(micAttempts.map((_, player) => applyMicDevice(player)));
   showEchoState();
+  // The average under the line was measured through the old setting, and
+  // reopening threw it away. Leaving it on screen would be a verdict about a
+  // microphone that no longer exists.
+  void showLeak();
 }
 
 /** What the browser is doing about echo on this microphone, in two words. */

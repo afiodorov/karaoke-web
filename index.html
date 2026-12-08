@@ -73,6 +73,15 @@
     <span class="hints">&larr; &rarr; skip &middot; &uarr; &darr; volume &middot; M vocals &middot; Space pause &middot; ? keys &middot; Backspace finish</span>
     <span id="mic-state" class="mic-state"></span>
   </div>
+  <!-- Touch screens: what the keys do, as buttons. Shown by main.ts. -->
+  <button id="skip" class="skip-btn primary" hidden></button>
+  <div id="touch-pause" class="touch-pause" hidden>
+    <button id="tp-resume" class="primary">&#9654;&ensp;Carry on</button>
+    <button id="tp-back">&#8634;&ensp;Back a line</button>
+    <button id="tp-vocals" hidden></button>
+    <button id="tp-settings">Settings</button>
+    <button id="tp-finish">Finish &amp; see score</button>
+  </div>
   <div id="loading" class="loading" hidden></div>
   <div id="tuning" class="tuning" hidden></div>
   <audio id="audio" preload="auto"></audio>

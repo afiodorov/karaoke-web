@@ -159,6 +159,9 @@ export interface GameOptions {
   /** What M does, for the key map; absent when the song has no instrumental
    *  and the key does nothing. */
   vocalsKey?: () => string;
+  /** A touch screen: no keys to advertise. The page puts buttons over the
+   *  canvas instead (pause panel, Skip, Show my score). */
+  touch?: boolean;
 }
 
 export class Game {
@@ -171,6 +174,7 @@ export class Game {
   private readonly names: string[];
   private readonly onFinish: (results: SongResult[]) => void;
   private readonly vocalsKeyText: (() => string) | undefined;
+  private readonly touch: boolean;
 
   /** One per singer, never empty: `scorers[0]` is always there. */
   private readonly scorers: [Scorer, ...Scorer[]];
@@ -208,6 +212,7 @@ export class Game {
     this.names = [...options.names ?? []];
     this.onFinish = options.onFinish;
     this.vocalsKeyText = options.vocalsKey;
+    this.touch = options.touch ?? false;
 
     this.maxCatchupBeats = options.maxCatchupBeats;
     const mics = options.mics.length > 0 ? options.mics : [null];
@@ -347,6 +352,18 @@ export class Game {
     if (!this.pastLastLine()) return false;
     this.finish();
     return true;
+  }
+
+  /**
+   * What a Skip button would do now: skip an instrumental stretch ('gap'),
+   * show the score once the words are done ('score'), or nothing. The same
+   * rules as the right arrow, for the touch screen that has none.
+   */
+  skipAction(): 'gap' | 'score' | null {
+    const now = this.audio.currentTime;
+    if (this.pastLastLine(now)) return 'score';
+    const target = this.skippable(now);
+    return target && target.until >= 2.5 ? 'gap' : null;
   }
 
   /**
@@ -720,7 +737,8 @@ export class Game {
     ctx.font = `500 ${Math.round(h * 0.026)}px system-ui, -apple-system, sans-serif`;
     ctx.fillStyle = 'rgba(255,255,255,0.5)';
     ctx.fillText(
-      `starts in ${Math.ceil(target.until)}s · → skip ahead`,
+      this.touch ? `starts in ${Math.ceil(target.until)}s`
+        : `starts in ${Math.ceil(target.until)}s · → skip ahead`,
       w / 2,
       h * 0.705,
       w * 0.9,
@@ -772,6 +790,7 @@ export class Game {
    * the key map, which is why `?` opens it.
    */
   private drawPaused(ctx: CanvasRenderingContext2D, w: number, h: number): void {
+    const touch = this.touch;
     ctx.fillStyle = 'rgba(5, 6, 15, 0.78)';
     ctx.fillRect(0, 0, w, h);
 
@@ -791,6 +810,8 @@ export class Game {
       ctx.fillText(song, w / 2, h * 0.32, w * 0.8);
     }
 
+    // The page's buttons sit where the key map would be.
+    if (touch) return;
     // Big enough to read from the sofa, which the 12px hints line never was.
     const keys: [string, string][] = [
       ['Space', 'carry on singing'],
@@ -868,7 +889,7 @@ export class Game {
       // Anchored on whichever end the meter is anchored to, or the warning
       // runs off the screen it is warning on.
       ctx.textAlign = align;
-      ctx.fillText(`not hearing ${who} — press S`, align === 'left' ? x : x + width,
+      ctx.fillText(`not hearing ${who} — ${this.touch ? 'open Settings' : 'press S'}`, align === 'left' ? x : x + width,
         y + height + h * 0.024);
       ctx.textAlign = 'left';
     }
@@ -1296,7 +1317,8 @@ export class Game {
     ctx.font = `500 ${Math.round(h * 0.026)}px system-ui, -apple-system, sans-serif`;
     ctx.fillStyle = 'rgba(255,255,255,0.45)';
     ctx.fillText(
-      left > 0 ? `playing out · ${left}s · → for the score now` : '→ for the score',
+      this.touch ? (left > 0 ? `playing out · ${left}s` : '')
+        : left > 0 ? `playing out · ${left}s · → for the score now` : '→ for the score',
       w / 2,
       h * 0.845,
     );

@@ -3,6 +3,7 @@ import { parseChart } from './parser';
 import { Mic } from './mic';
 import { MixPlayer } from './mix';
 import { bindLibrary } from './library';
+import { isPhone, isTouch } from './device';
 import { Game, noteName, playerColour } from './game';
 import { reach, singable, spanOf } from './range';
 import type { Reach, Span, Voice } from './range';
@@ -31,8 +32,30 @@ function loadSettings(): Settings {
   }
 }
 
-const settings = loadSettings();
+/**
+ * On a phone the speaker is a hand's width from the microphone, so the
+ * singer's own recording is what the microphone hears best — and scores. So
+ * songs start without the vocals, and without the video, which costs ~70 MB
+ * a song and is a strip behind the staff in portrait anyway. Applied once,
+ * over whatever was saved (Settings writes every field, so a phone that ever
+ * saved has "vocals on" stored without anyone choosing it); after that,
+ * Settings is the user's.
+ */
+function applyPhoneDefaults(loaded: Settings): Settings {
+  if (!isPhone || loaded.phoneDefaults) return loaded;
+  const applied = { ...loaded, preferInstrumental: true, showVideo: false,
+    echoCancellation: true, phoneDefaults: true };
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(applied));
+  } catch { /* a full or disabled store: they apply for this visit */ }
+  return applied;
+}
+
+const settings = applyPhoneDefaults(loadSettings());
 const saveSettings = (): void => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+
+/** What to tell someone to do to reach Settings: a key, or a button. */
+const OPEN_SETTINGS = isTouch ? 'open Settings' : 'press S';
 
 function element<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id);
@@ -93,6 +116,7 @@ function showScreen(name: string): void {
   for (const section of document.querySelectorAll<HTMLElement>('.screen')) {
     section.classList.toggle('active', section.id === name);
   }
+  syncBackEntry();
 }
 
 const PRACTICE_NOTICE = 'Practice mode — not scoring';
@@ -121,7 +145,8 @@ async function openMic(player: number): Promise<MicAttempt> {
   try {
     const mic = await new Mic().start({
       deviceId: deviceIdFor(player),
-      echoCancellation: settings.echoCancellation,
+      // Always on a phone: its speaker is right next to its microphone.
+      echoCancellation: isPhone || settings.echoCancellation,
       threshold: settings.threshold,
       monitor: settings.monitor,
     });
@@ -143,23 +168,25 @@ function micTrouble(problem: string): { short: string; advice: string } {
   switch (problem) {
     case 'NotAllowedError': return {
       short: 'blocked',
-      advice: 'Chrome is blocking the microphone. Click the camera icon in the address bar and allow it.',
+      advice: isTouch
+        ? 'The browser is blocking the microphone. Allow it in the site settings (the icon next to the address), then try again.'
+        : 'Chrome is blocking the microphone. Click the camera icon in the address bar and allow it.',
     };
     case 'NotFoundError': return {
       short: 'none found',
-      advice: 'No microphone was found. Plug one in, then press S.',
+      advice: `No microphone was found. Plug one in, then ${OPEN_SETTINGS}.`,
     };
     case 'OverconstrainedError': return {
       short: 'gone',
-      advice: 'That microphone is no longer there. Press S and pick another.',
+      advice: `That microphone is no longer there. ${isTouch ? 'Open Settings' : 'Press S'} and pick another.`,
     };
     case 'NotReadableError': return {
       short: 'in use',
-      advice: 'Another app is holding the microphone. Close it, then press S.',
+      advice: `Another app is holding the microphone. Close it, then ${OPEN_SETTINGS}.`,
     };
     default: return {
       short: problem,
-      advice: `The microphone could not be opened (${problem}). Press S to pick another.`,
+      advice: `The microphone could not be opened (${problem}). ${isTouch ? 'Open Settings' : 'Press S'} to pick another.`,
     };
   }
 }
@@ -282,7 +309,9 @@ const queue: SongEntry[] = [];
 function enqueue(song: SongEntry): void {
   if (queue.some((queued) => queued.id === song.id)) {
     game?.toast('already in the queue');
-    element('preview-hint').textContent = 'already queued · Enter to sing it now';
+    element('preview-hint').textContent = isTouch
+      ? 'already queued · tap it to sing it now'
+      : 'already queued · Enter to sing it now';
     return;
   }
   queue.push(song);
@@ -873,7 +902,8 @@ function showPreviewBar(song: SongEntry, hint?: string): void {
   showRangeButton(song);
   const sing = lastPick === 'click' ? 'Click it again to sing' : 'Enter to sing';
   element('preview-hint').textContent = hint
-    ?? `${sing} · ${hushed ? 'Space to hear it' : 'Space to hush'}`;
+    ?? (isTouch ? 'Tap it again to sing'
+      : `${sing} · ${hushed ? 'Space to hear it' : 'Space to hush'}`);
 }
 
 /**
@@ -1408,7 +1438,10 @@ async function startSong(song: SongEntry): Promise<void> {
   showVocalsButton('sing-vocals', song, vocals);
   // The mixer, for every song it can mix — that is what makes the three vocal
   // levels instant. A song with no instrumental plays on the element.
-  const mixing = song.instrumental !== null;
+  // Not on a phone: the mixer decodes both tracks whole, ~150 MB of audio
+  // for a four-minute song, which is how iPhone Safari gets a tab killed.
+  // There the element plays one file, and the button swaps it.
+  const mixing = song.instrumental !== null && !isPhone;
   const audio = element<HTMLAudioElement>('audio');
   if (!mixing) audio.src = songUrl(song, trackFor(song, vocals));
   audio.volume = settings.volume;
@@ -1503,11 +1536,15 @@ async function startSong(song: SongEntry): Promise<void> {
     names: micAttempts.map((_, player) => singerName(player)),
     settings,
     onFinish: showResult,
+    touch: isTouch,
     ...(song.instrumental ? { vocalsKey: vocalsKeyText } : {}),
   });
   game.start();
+  void keepAwake();
   if (fellBack) game.toast(`30% vocals did not load (${fellBack}) — playing the plain track`);
-  else if (vocals < 1 && song.instrumental) game.toast(`${vocalsLabel(vocals).toLowerCase()} — M changes it`);
+  else if (vocals < 1 && song.instrumental) {
+    game.toast(`${vocalsLabel(vocals).toLowerCase()} — ${isTouch ? 'the Vocals button' : 'M'} changes it`);
+  }
 }
 
 /** What M will do next, for the key map. */
@@ -1552,7 +1589,8 @@ function track(): Playback & { volume: number } {
 /** The levels the button steps through, loudest first. */
 const VOCAL_LEVELS = [1, QUIET_VOCALS, 0];
 function vocalLevels(): number[] {
-  return VOCAL_LEVELS;
+  // A phone plays one file at a time (see startSong), so on or off.
+  return isPhone ? [1, 0] : VOCAL_LEVELS;
 }
 
 function nextLevel(level: number): number {
@@ -1750,6 +1788,7 @@ function abandonSong(song: SongEntry, error: unknown): void {
 function stopSong(): void {
   game?.stop();
   game = null;
+  letSleep();
   stopMics();
   mix?.close();
   mix = null;
@@ -1770,6 +1809,7 @@ const number = (value: number): string => value.toLocaleString('en-US');
 
 function showResult(results: SongResult[], stoppedEarly = false): void {
   game = null;
+  letSleep();
   // Who was actually being heard, read before `stopMics` forgets. A singer in
   // practice mode, or one whose microphone never opened, scored nothing
   // because nothing reached the app — and a card reading "Tone Deaf / 0" for
@@ -2198,6 +2238,122 @@ function showHints(): void {
   hintsTimer = setTimeout(() => hints.classList.add('faded'), 6000);
 }
 
+/* ------------------------------ phones -------------------------------- */
+
+/**
+ * Keep the screen on while a song plays. Nobody touches a phone while
+ * singing into it, so it dimmed and locked mid-verse. Released with the song;
+ * the browser drops it whenever the page is hidden, so it is asked for again
+ * on coming back.
+ */
+let wakeLock: { release(): Promise<void> } | null = null;
+
+async function keepAwake(): Promise<void> {
+  const nav = navigator as Navigator & {
+    wakeLock?: { request(type: 'screen'): Promise<{ release(): Promise<void> }> };
+  };
+  if (!nav.wakeLock || wakeLock || document.hidden) return;
+  try {
+    wakeLock = await nav.wakeLock.request('screen');
+    // Released behind our back (page hidden): forget it so it is asked again.
+    const held = wakeLock;
+    (held as unknown as EventTarget).addEventListener?.('release', () => {
+      if (wakeLock === held) wakeLock = null;
+    });
+  } catch { /* refused (battery saver, no gesture): the screen may sleep */ }
+}
+
+function letSleep(): void {
+  const held = wakeLock;
+  wakeLock = null;
+  void held?.release().catch(() => {});
+}
+
+/**
+ * A phone locked, a call taken, another app opened: the song used to play on
+ * with nobody singing, scoring zero. Pause it; it waits on the pause panel.
+ */
+function onVisibility(): void {
+  if (document.hidden) {
+    if (game && !game.paused) game.pause();
+    return;
+  }
+  if (game) void keepAwake();
+}
+
+/**
+ * The touch screen's keys: the pause panel's buttons, and one Skip button
+ * that is "skip the intro" in a long instrumental stretch and "show my score"
+ * once the words are done — the right arrow's two jobs. Polled rather than
+ * evented: pause, the song's clock and the dialogs all move it, and four
+ * checks a second cost nothing.
+ */
+function syncTouchControls(): void {
+  const sing = element('sing').classList.contains('active');
+  const panel = element('touch-pause');
+  const skip = element<HTMLButtonElement>('skip');
+  const current = sing ? game : null;
+  const dialogOpen = document.querySelector('dialog[open]') !== null;
+  const paused = current !== null && current.paused && !dialogOpen
+    && switchingTrack !== current;
+  panel.hidden = !paused;
+  if (paused) {
+    const button = element<HTMLButtonElement>('tp-vocals');
+    button.hidden = !currentSong?.instrumental;
+    button.textContent = vocals === 0 ? 'Vocals: off — turn on' : `Vocals: on — turn off`;
+  }
+  const action = current && !current.paused && !dialogOpen ? current.skipAction() : null;
+  skip.hidden = action === null;
+  if (action) skip.textContent = action === 'score' ? 'Show my score ›' : 'Skip ahead ›';
+}
+
+/**
+ * The phone's Back gesture used to leave the site mid-song — onto the Google
+ * login, as often as not. While a song, its score or a dialog is up there is
+ * one extra history entry, and Back takes it: a dialog closes; singing, the
+ * song finishes (the score, as Backspace does); on the score, back to the
+ * list.
+ */
+let holdingBack = false;
+let ignoreNextPop = false;
+
+function syncBackEntry(): void {
+  // A dialog counts too: Back closes it rather than leaving.
+  const away = !element('browse').classList.contains('active')
+    || document.querySelector('dialog[open]') !== null;
+  if (away && !holdingBack) {
+    history.pushState({ sing: true }, '');
+    holdingBack = true;
+  } else if (!away && holdingBack) {
+    // Back on the list by a button: take the entry off again, so the next
+    // Back leaves the app the way it would have before.
+    holdingBack = false;
+    ignoreNextPop = true;
+    history.back();
+  }
+}
+
+function onPopState(): void {
+  if (ignoreNextPop) {
+    ignoreNextPop = false;
+    return;
+  }
+  holdingBack = false;
+  const dialog = document.querySelector<HTMLDialogElement>('dialog[open]');
+  if (dialog) dialog.close();
+  else if (element('sing').classList.contains('active')) {
+    if (game) endSongEarly();
+    else {
+      stopSong();
+      showScreen('browse');
+    }
+  } else if (element('result').classList.contains('active')) {
+    stopSong();
+    showScreen('browse');
+  }
+  syncBackEntry();
+}
+
 /** True when Settings paused the song, so closing it can start things again. */
 let resumeAfterSettings = false;
 
@@ -2328,6 +2484,18 @@ function bindSettings(): void {
   threshold.value = String(settings.threshold);
   element('threshold-out').textContent = settings.threshold.toFixed(2);
   aec.checked = settings.echoCancellation;
+  if (isPhone) {
+    // Always on there (openMic), so a box to untick would only mislead.
+    aec.checked = true;
+    aec.disabled = true;
+    const why = aec.parentElement?.querySelector('small');
+    if (why) why.textContent = 'Always on for phones: the speaker is right next to the microphone.';
+    const vocalsWhy = preferInstrumental.parentElement?.querySelector('small');
+    if (vocalsWhy) {
+      vocalsWhy.textContent = 'On for phones, so the microphone hears you rather than the '
+        + 'recording. The Vocals button turns them on or off while singing.';
+    }
+  }
   showVideo.checked = settings.showVideo;
   preferInstrumental.checked = settings.preferInstrumental;
   practice.checked = settings.practice;
@@ -2467,6 +2635,31 @@ async function main(): Promise<void> {
     showHints();
   });
   element('to-list').addEventListener('click', () => { stopSong(); showScreen('browse'); });
+
+  // The touch screen's keys (see syncTouchControls).
+  element('tp-resume').addEventListener('click', () => game?.resume());
+  element('tp-back').addEventListener('click', () => {
+    if (!game || switchingTrack === game) return;
+    game.rewind();
+    game.resume();
+  });
+  element('tp-vocals').addEventListener('click', () => { void toggleVocals(); });
+  element('tp-settings').addEventListener('click', openSettings);
+  element('tp-finish').addEventListener('click', () => { if (game) endSongEarly(); });
+  element('skip').addEventListener('click', () => {
+    if (!game || switchingTrack === game) return;
+    if (!game.skipGap()) game.finishOutro();
+  });
+  // "Mic: none (blocked)" is where the trouble shows; on a phone it is also
+  // the way to the fix.
+  element('mic-state').addEventListener('click', () => { if (isTouch) openSettings(); });
+  if (isTouch) setInterval(syncTouchControls, 250);
+  document.addEventListener('visibilitychange', onVisibility);
+  window.addEventListener('popstate', onPopState);
+  const dialogs = new MutationObserver(syncBackEntry);
+  for (const dialog of document.querySelectorAll('dialog')) {
+    dialogs.observe(dialog, { attributes: true, attributeFilter: ['open'] });
+  }
   element('next-up').addEventListener('click', startNextUp);
   element('preview-range').addEventListener('click', () => {
     const song = shown[selectedIndex()];

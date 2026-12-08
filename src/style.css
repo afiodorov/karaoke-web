@@ -490,3 +490,44 @@ dialog .usdb-browse select { display: inline-block; width: auto; margin: 0 0 0 a
   white-space: pre-wrap; word-break: break-word;
 }
 .jobs .log[hidden] { display: none; }
+
+/* ---------- phones and touch screens ---------- */
+/* A double tap on the canvas (pause, then carry on) zoomed iOS in. */
+body { touch-action: manipulation; }
+
+/* The touch screen's keys on the sing screen: the pause panel's buttons and
+   one Skip button (main.ts syncTouchControls). */
+.touch-pause {
+  position: absolute; z-index: 4;
+  left: 50%; top: 42%; transform: translateX(-50%);
+  display: grid; gap: 12px; width: min(320px, calc(100% - 40px));
+}
+.touch-pause[hidden] { display: none; }
+.touch-pause button { min-height: 52px; font-size: 17px; border-radius: 14px; }
+.touch-pause button[hidden] { display: none; }
+.touch-pause button:not(.primary) { background: rgba(20, 23, 44, 0.92); }
+.skip-btn {
+  position: absolute; z-index: 4;
+  right: 18px; bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+  min-height: 48px; padding: 10px 20px; font-size: 16px; border-radius: 999px;
+}
+.skip-btn[hidden] { display: none; }
+
+@media (hover: none) {
+  /* Key names mean nothing without a keyboard. */
+  .filter-hint, .result-keys { display: none; }
+  .mic-state { cursor: pointer; }
+}
+
+/* Small screens: the header wraps instead of pushing Settings off the edge
+   and the whole list sideways. */
+@media (max-width: 600px) {
+  #browse { overflow-x: hidden; }
+  .bar { flex-wrap: wrap; gap: 10px; padding: 12px 14px 0; }
+  .count { display: none; }
+  #search { flex: 1 1 100%; max-width: none; order: 2; font-size: 16px; }
+  #open-settings, #open-library { margin-left: auto; }
+  .filters { padding: 10px 14px 12px; }
+  .sing-head { padding: 12px 14px; gap: 10px; flex-wrap: wrap; }
+  #now-playing { display: none; }
+}

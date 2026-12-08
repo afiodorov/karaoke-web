@@ -131,6 +131,9 @@ export interface Settings {
   practice: boolean;
   /** Show the chart-tuning keys while singing. Off, so nobody detunes a song by accident. */
   tuning: boolean;
+  /** Set once the phone defaults (no vocals, no video) have been applied, so
+   *  they are applied once and a later choice in Settings sticks. */
+  phoneDefaults?: boolean;
 }
 
 /**

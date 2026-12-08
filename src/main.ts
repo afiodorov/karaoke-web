@@ -1785,16 +1785,22 @@ function showResult(results: SongResult[], stoppedEarly = false): void {
   const nextUp = element('next-up');
   const again = element('again');
   nextUp.hidden = next === undefined;
-  again.className = next === undefined ? 'primary' : 'ghost';
+  const toList = element('to-list');
+  // Enter moves the evening on: to whoever is next, or back to the list.
+  // It used to sing the same song again, which left Esc as the way out —
+  // and in full screen Esc is the browser's, so it threw the room out of
+  // full screen too (Safari cannot be asked otherwise). Again is R.
+  again.className = 'ghost';
+  toList.className = next === undefined ? 'primary' : 'ghost';
   if (next) nextUp.textContent = `Next: ${next.artist} — ${next.title}`;
   element('result-keys').textContent = next
-    ? 'Enter sings the next one · Esc picks another song'
-    : 'Enter sings it again · Esc picks another song';
+    ? 'Enter sings the next one · R sings this again · Esc picks another song'
+    : 'Enter picks another song · R sings it again';
 
   showScreen('result');
-  // The room shouts "again!" and the person holding the microphone is three
-  // metres from the laptop: Enter has to do something.
-  (next ? nextUp : again).focus();
+  // The person holding the microphone is three metres from the laptop:
+  // Enter has to do something.
+  (next ? nextUp : toList).focus();
 }
 
 function fillResultColumn(
@@ -2494,6 +2500,20 @@ async function main(): Promise<void> {
     (event.currentTarget as HTMLElement).blur();   // Space must keep pausing
   });
 
+  // In full screen the browser takes Esc for itself and leaves full screen,
+  // so Esc on the score — "pick another song" — also threw the room out of
+  // full screen. Keyboard Lock (Chrome, Edge) hands Esc to the page instead;
+  // leaving full screen is then a press-and-hold of Esc, which the browser
+  // says on entering. Elsewhere this does nothing and Esc behaves as before.
+  document.addEventListener('fullscreenchange', () => {
+    const keyboard = (navigator as Navigator & {
+      keyboard?: { lock(keys?: string[]): Promise<void>; unlock(): void };
+    }).keyboard;
+    if (!keyboard) return;
+    if (document.fullscreenElement) void keyboard.lock(['Escape']).catch(() => {});
+    else keyboard.unlock();
+  });
+
   document.addEventListener('keydown', (event) => {
     // While a dialog is open its own controls own the keyboard: arrows move
     // sliders, Esc closes the dialog, letters go into Add songs' search.
@@ -2514,7 +2534,15 @@ async function main(): Promise<void> {
     if (onResult && event.key === 'Enter' && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault();
       if (queue.length > 0) startNextUp();
-      else if (currentSong) void startSong(currentSong);
+      else {
+        stopSong();
+        showScreen('browse');
+      }
+      return;
+    }
+    if (onResult && (event.key === 'r' || event.key === 'R')) {
+      event.preventDefault();
+      if (currentSong) void startSong(currentSong);
       return;
     }
     if (event.key === 'Escape') {

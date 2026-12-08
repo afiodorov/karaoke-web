@@ -12,6 +12,7 @@ songs.
 | `src/scorer.ts` | one singer's scoring; `Game` holds one `Scorer` per player |
 | `src/parser.ts` | `.txt` chart → `Chart`; the one place GAP and BPM become seconds |
 | `src/mic.ts` | getUserMedia + AudioWorklet plumbing |
+| `src/mix.ts` | EXPERIMENTAL, off by default: plays the recording and its instrumental sample-locked through Web Audio, so the vocals can sit at 30%. Implements `Playback` |
 | `src/pitch-processor.ts` | CAMDF pitch detection, runs in the worklet |
 | `src/main.ts` | screens, settings, key bindings, song startup, the song list and its previews |
 | `scripts/scan_songs.py` | library → `public/songs.json` (generated; gitignored) |

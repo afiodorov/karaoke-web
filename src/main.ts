@@ -1,11 +1,12 @@
 import './style.css';
 import { parseChart } from './parser';
 import { Mic } from './mic';
+import { MixPlayer } from './mix';
 import { Game, noteName, playerColour } from './game';
 import { reach, singable, spanOf } from './range';
 import type { Reach, Span, Voice } from './range';
 import { MANIFEST_VERSION } from './types';
-import type { Difficulty, Manifest, Settings, SongEntry, SongResult } from './types';
+import type { Difficulty, Manifest, Playback, Settings, SongEntry, SongResult } from './types';
 
 const SETTINGS_KEY = 'sing.settings.v1';
 const GAPS_KEY = 'sing.gaps.v1';
@@ -14,7 +15,7 @@ const BESTS_KEY = 'sing.best.v1';
 const DEFAULTS: Settings = {
   deviceId: '', singerName: '', secondSinger: false, secondDeviceId: '',
   secondSingerName: '',
-  difficulty: 1, micDelay: 60, threshold: 0.05, volume: 1, preferInstrumental: false,
+  difficulty: 1, micDelay: 60, threshold: 0.05, volume: 1, preferInstrumental: false, quietVocals: false,
   echoCancellation: true, showVideo: true, practice: false, tuning: false,
 };
 
@@ -742,6 +743,17 @@ let previewFade: ReturnType<typeof setInterval> | null = null;
 let previewToken = 0;
 /** The song the preview is playing or loading, if any. */
 let previewing: SongEntry | null = null;
+/** The experimental mixer, while the preview plays a song at 30% vocals. */
+let previewMix: MixPlayer | null = null;
+/** Keeps the preview's video with the mixer, which has no timeupdate. */
+let previewMixSync: ReturnType<typeof setInterval> | null = null;
+
+function closePreviewMix(): void {
+  if (previewMixSync !== null) clearInterval(previewMixSync);
+  previewMixSync = null;
+  previewMix?.close();
+  previewMix = null;
+}
 /** Somebody has asked for quiet: keep preselecting, but play nothing. */
 let hushed = false;
 /** How the last preselection was made, so the bar can say "Enter" to someone
@@ -854,7 +866,7 @@ function showPreviewBar(song: SongEntry, hint?: string): void {
   bar.hidden = false;
   bar.classList.toggle('hushed', hushed);
   element('preview-song').textContent = `${song.artist} — ${song.title}`;
-  showVocalsButton('preview-vocals', song, vocalsOffFor(song));
+  showVocalsButton('preview-vocals', song, vocalsFor(song));
   showRangeButton(song);
   const sing = lastPick === 'click' ? 'Click it again to sing' : 'Enter to sing';
   element('preview-hint').textContent = hint
@@ -867,10 +879,13 @@ function showPreviewBar(song: SongEntry, hint?: string): void {
  * being sung. Abandons itself if the selection has moved on by the time the
  * media is ready.
  */
-async function startPreview(song: SongEntry): Promise<void> {
+async function startPreview(song: SongEntry, from?: number): Promise<void> {
   const token = ++previewToken;
   previewing = song;
   previewTimer = null;
+  closePreviewMix();
+  if (previewFade !== null) clearInterval(previewFade);
+  previewFade = null;
 
   const audio = element<HTMLAudioElement>('preview-audio');
   const video = element<HTMLVideoElement>('preview-video');
@@ -880,7 +895,10 @@ async function startPreview(song: SongEntry): Promise<void> {
   video.classList.toggle('showing', useVideo);
   image.classList.toggle('showing', !useVideo);
   if (useVideo && song.video) {
-    video.src = songUrl(song, song.video);
+    // Not again for a preview restarted on the same song: that would blank
+    // the video and download it a second time.
+    const url = songUrl(song, song.video);
+    if (video.getAttribute('src') !== url) video.src = url;
   } else {
     const art = song.background ?? song.cover;
     if (art) image.src = songUrl(song, art);
@@ -889,8 +907,14 @@ async function startPreview(song: SongEntry): Promise<void> {
   element('preview-stage').classList.add('on');
   showPreviewBar(song);
 
+  const level = vocalsFor(song);
+  if (settings.quietVocals && level === QUIET_VOCALS && song.instrumental) {
+    await startPreviewMix(song, token, from ?? previewStart(song), useVideo);
+    return;
+  }
+
   audio.volume = 0;
-  audio.src = songUrl(song, trackFor(song, vocalsOffFor(song)));
+  audio.src = songUrl(song, trackFor(song, level));
   try {
     await mediaReady(audio, 15_000);
   } catch {
@@ -901,7 +925,7 @@ async function startPreview(song: SongEntry): Promise<void> {
   }
   if (token !== previewToken) return;
 
-  const at = previewStart(song);
+  const at = from ?? previewStart(song);
   audio.currentTime = at;
   if (useVideo) video.currentTime = Math.max(0, at + song.videoGap);
   try {
@@ -919,8 +943,57 @@ async function startPreview(song: SongEntry): Promise<void> {
   fadeIn(audio, token);
 }
 
+/**
+ * The preview at 30% vocals, through the experimental mixer: both versions
+ * loaded whole and played in lockstep, so the preview is still exactly what
+ * will be sung. Only ever started by asking for 30% on this song.
+ */
+async function startPreviewMix(
+  song: SongEntry, token: number, at: number, useVideo: boolean,
+): Promise<void> {
+  if (!song.instrumental) return;
+  const audio = element<HTMLAudioElement>('preview-audio');
+  const video = element<HTMLVideoElement>('preview-video');
+  audio.pause();
+  audio.removeAttribute('src');
+  audio.load();
+  showPreviewBar(song, 'loading both versions…');
+
+  let loaded: MixPlayer;
+  try {
+    loaded = await MixPlayer.load(songUrl(song, song.audio), songUrl(song, song.instrumental));
+  } catch {
+    if (token === previewToken) showPreviewBar(song, 'the 30% mix would not load');
+    return;
+  }
+  if (token !== previewToken) {
+    loaded.close();
+    return;
+  }
+  previewMix = loaded;
+  loaded.volume = 0;
+  loaded.setVocals(QUIET_VOCALS, true);
+  loaded.currentTime = at;
+  if (useVideo) video.currentTime = Math.max(0, at + song.videoGap);
+  try {
+    await loaded.play();
+  } catch {
+    if (token === previewToken) showPreviewBar(song, 'the browser blocked the sound — click the page once');
+    return;
+  }
+  if (token !== previewToken) return;
+  showPreviewBar(song);
+  void video.play().catch(() => {});
+  fadeIn(loaded, token);
+  previewMixSync = setInterval(() => {
+    if (!useVideo || video.paused) return;
+    const want = loaded.currentTime + song.videoGap;
+    if (want > 0 && Math.abs(video.currentTime - want) > PREVIEW_SYNC_SLACK) video.currentTime = want;
+  }, 250);
+}
+
 /** Ease the track in, so arrowing along a row is not a series of thumps. */
-function fadeIn(audio: HTMLAudioElement, token: number): void {
+function fadeIn(audio: { volume: number }, token: number): void {
   const step = 50;
   let elapsed = 0;
   previewFade = setInterval(() => {
@@ -955,6 +1028,7 @@ function togglePreview(): void {
 function stopPreview(): void {
   previewToken += 1;
   previewing = null;
+  closePreviewMix();
   if (previewTimer !== null) clearTimeout(previewTimer);
   previewTimer = null;
   if (previewFade !== null) clearInterval(previewFade);
@@ -1254,7 +1328,7 @@ const MAX_TAP_MS = 3000;
 /** Align the chart to a tap on the first word of the line showing on screen. */
 function tapToSet(): void {
   if (!game) return;
-  const at = element<HTMLAudioElement>('audio').currentTime;
+  const at = track().currentTime;
   const target = game.displayedLineStart(at);
   if (target === null) {
     showTuning(gapOffset, 'no line to tap against');
@@ -1309,10 +1383,12 @@ async function startSong(song: SongEntry): Promise<void> {
   }
   if (superseded()) return;
 
-  vocalsOff = vocalsOffFor(song);
-  showVocalsButton('sing-vocals', song, vocalsOff);
+  vocals = vocalsFor(song);
+  showVocalsButton('sing-vocals', song, vocals);
+  // The experimental mixer, for a song it can mix; otherwise the element.
+  const mixing = settings.quietVocals && song.instrumental !== null;
   const audio = element<HTMLAudioElement>('audio');
-  audio.src = songUrl(song, trackFor(song, vocalsOff));
+  if (!mixing) audio.src = songUrl(song, trackFor(song, vocals));
   audio.volume = settings.volume;
 
   const video = element<HTMLVideoElement>('video');
@@ -1355,16 +1431,42 @@ async function startSong(song: SongEntry): Promise<void> {
 
   showScreen('sing');                     // which hides the preparing line
   const loading = element('loading');
-  loading.textContent = 'loading the track…';
+  loading.textContent = mixing ? 'loading both tracks (experimental)…' : 'loading the track…';
   loading.hidden = false;
 
-  try {
-    await mediaReady(audio);
-  } catch (error) {
-    loading.hidden = true;
-    if (superseded()) return;
-    abandonSong(song, error);
-    return;
+  let fellBack: string | null = null;
+  if (mixing && song.instrumental) {
+    try {
+      const loaded = await MixPlayer.load(songUrl(song, song.audio), songUrl(song, song.instrumental));
+      if (superseded()) {
+        loaded.close();
+        return;
+      }
+      mix = loaded;
+      mix.volume = settings.volume;
+      mix.setVocals(vocals, true);
+      mix.addEventListener('play', updateMicVisibility);
+      mix.addEventListener('pause', updateMicVisibility);
+    } catch (error) {
+      if (superseded()) return;
+      // The experiment failing is no reason not to sing: the element plays
+      // the nearer of the two files it can.
+      fellBack = error instanceof Error ? error.message : String(error);
+      if (vocals !== 0) vocals = 1;
+      showVocalsButton('sing-vocals', song, vocals);
+      audio.src = songUrl(song, trackFor(song, vocals));
+    }
+  }
+
+  if (!mix) {
+    try {
+      await mediaReady(audio);
+    } catch (error) {
+      loading.hidden = true;
+      if (superseded()) return;
+      abandonSong(song, error);
+      return;
+    }
   }
   loading.hidden = true;
   if (superseded()) return;
@@ -1373,60 +1475,108 @@ async function startSong(song: SongEntry): Promise<void> {
   game = new Game({
     canvas: element<HTMLCanvasElement>('stage'),
     chart,
-    audio,
+    audio: track(),
     video: useVideo ? video : null,
     mics: micAttempts.map((attempt) => attempt.mic),
     names: micAttempts.map((_, player) => singerName(player)),
     settings,
     onFinish: showResult,
-    ...(song.instrumental
-      ? { vocalsKey: () => (playingInstrumental() ? 'bring the vocals back' : 'take the vocals out') }
-      : {}),
+    ...(song.instrumental ? { vocalsKey: vocalsKeyText } : {}),
   });
   game.start();
-  if (playingInstrumental()) game.toast('vocals off — M brings them back');
+  if (fellBack) game.toast(`30% vocals did not load (${fellBack}) — playing the plain track`);
+  else if (vocals < 1 && song.instrumental) game.toast(`${vocalsLabel(vocals).toLowerCase()} — M changes it`);
 }
+
+/** What M will do next, for the key map. */
+function vocalsKeyText(): string {
+  const next = mix ? nextLevel(vocals) : vocals === 0 ? 1 : 0;
+  if (next === 1) return 'bring the vocals back';
+  if (next === 0) return 'take the vocals out';
+  return `vocals down to ${Math.round(next * 100)}%`;
+}
+
+/** The in-between level the experimental mixer offers. */
+const QUIET_VOCALS = 0.3;
 
 /**
- * Whether the song being sung is on its instrumental. Starts from the choice
- * made on the preview bar, or else the "without the vocals" setting; M and
- * the button flip it for this song only, and never touch the setting — one
- * press mid-song should not change how every song after it starts.
+ * How loud the vocals are in the song being sung: 1 the recording, 0 the
+ * instrumental, and — with the experimental mixer on — 0.3 in between. Starts
+ * from the choice made on the preview bar, or else the "without the vocals"
+ * setting; M and the button change it for this song only, and never touch the
+ * setting — one press mid-song should not change how every song after it
+ * starts.
  */
-let vocalsOff = false;
+let vocals = 1;
 
 /**
- * The No vocals button, pressed or not, for one song: made on the preview bar
- * so the preview plays exactly what will be sung, and carried into the song
- * when it starts. Moving to another song forgets it.
+ * The No vocals button's state for one song: chosen on the preview bar so
+ * the preview plays exactly what will be sung, and carried into the song when
+ * it starts. Moving to another song forgets it.
  */
-let vocalsChoice: { id: string; off: boolean } | null = null;
+let vocalsChoice: { id: string; level: number } | null = null;
 
-/** Whether a song should play without its vocals, before anyone presses M. */
-function vocalsOffFor(song: SongEntry): boolean {
-  if (!song.instrumental) return false;
-  if (vocalsChoice?.id === song.id) return vocalsChoice.off;
-  return settings.preferInstrumental;
+/**
+ * The experimental mixer playing the current song, when there is one. Null
+ * means the plain <audio> element, which is the default and the fallback.
+ */
+let mix: MixPlayer | null = null;
+
+/** Whatever is playing the song: the mixer, or the <audio> element. */
+function track(): Playback & { volume: number } {
+  return mix ?? element<HTMLAudioElement>('audio');
 }
 
-/** Which file to play for a song: the instrumental when the vocals are off
- *  and the song has one, otherwise the recording. */
-function trackFor(song: SongEntry, off: boolean): string {
-  return off && song.instrumental ? song.instrumental : song.audio;
+/** The levels the button steps through, loudest first. */
+function vocalLevels(): number[] {
+  return settings.quietVocals ? [1, QUIET_VOCALS, 0] : [1, 0];
 }
 
-/** Show a No vocals button for a song that has an instrumental, lit when the
- *  vocals are out. */
-function showVocalsButton(id: string, song: SongEntry, off: boolean): void {
+function nextLevel(level: number): number {
+  const levels = vocalLevels();
+  const at = levels.indexOf(level);
+  return levels[(at + 1) % levels.length] ?? 1;
+}
+
+/** How loud a song's vocals should be, before anyone presses M. */
+function vocalsFor(song: SongEntry): number {
+  if (!song.instrumental) return 1;
+  const chosen = vocalsChoice?.id === song.id ? vocalsChoice.level : null;
+  if (chosen !== null && vocalLevels().includes(chosen)) return chosen;
+  return settings.preferInstrumental ? 0 : 1;
+}
+
+/** Which single file plays a level on the <audio> element: the instrumental
+ *  for none, the recording otherwise. The in-between level needs the mixer. */
+function trackFor(song: SongEntry, level: number): string {
+  return level === 0 && song.instrumental ? song.instrumental : song.audio;
+}
+
+/** What the button and the toasts call a level. */
+function vocalsLabel(level: number): string {
+  if (level === 0) return 'No vocals';
+  if (!settings.quietVocals) return 'No vocals';   // the button's own name
+  return `Vocals ${Math.round(level * 100)}%`;
+}
+
+/** Show the vocals button for a song that has an instrumental, lit whenever
+ *  the vocals are anything less than full. */
+function showVocalsButton(id: string, song: SongEntry, level: number): void {
   const button = element<HTMLButtonElement>(id);
   button.hidden = !song.instrumental;
-  button.setAttribute('aria-pressed', String(off));
-  // The button on the preview bar is an icon now, so its state has to live in
-  // the words that come up on hover as well as in the colour.
+  button.setAttribute('aria-pressed', String(level < 1));
+  // The button on the preview bar is an icon, so its state has to live in the
+  // words that come up on hover as well as in the colour — and 30% needs its
+  // number beside the icon, or it would look exactly like off.
+  const label = button.querySelector('.label');
   if (button.classList.contains('icon')) {
-    button.title = off
-      ? 'Singing the no-vocals version — click for the original (Shift+M)'
-      : 'Hear it — and sing it — without the vocals (Shift+M)';
+    button.title = level === 1
+      ? `Hear it — and sing it — ${settings.quietVocals ? 'with quieter vocals' : 'without the vocals'} (Shift+M)`
+      : `Singing it at ${vocalsLabel(level).toLowerCase()} — click to change (Shift+M)`;
+    button.setAttribute('aria-label', vocalsLabel(level));
+    if (label) label.textContent = level > 0 && level < 1 ? `${Math.round(level * 100)}%` : '';
+  } else if (label) {
+    label.textContent = vocalsLabel(level);
   }
 }
 
@@ -1445,37 +1595,34 @@ async function swapTrack(media: HTMLMediaElement, url: string): Promise<void> {
 }
 
 /**
- * The No vocals button on the preview bar, or Shift+M on the song list: flip
- * it for the preselected song, and let the preview play what was chosen.
+ * The vocals button on the preview bar, or Shift+M on the song list: step it
+ * for the preselected song, and let the preview play what was chosen.
  */
 async function togglePreviewVocals(): Promise<void> {
   const song = shown[selectedIndex()];
   if (!song?.instrumental) return;
-  const off = !vocalsOffFor(song);
-  vocalsChoice = { id: song.id, off };
-  showVocalsButton('preview-vocals', song, off);
+  const before = vocalsFor(song);
+  const level = nextLevel(before);
+  vocalsChoice = { id: song.id, level };
+  showVocalsButton('preview-vocals', song, level);
 
   // Hushed, or still waiting for the arrows to settle: the preview picks the
-  // right file up when it starts.
+  // right version up when it starts.
   if (hushed || previewing !== song || previewTimer !== null) return;
   const audio = element<HTMLAudioElement>('preview-audio');
-  // Still loading: start over with the other file, rather than race the
-  // preview's own seek to the first line.
-  if (audio.paused) {
-    void startPreview(song);
+  const from = previewMix ? previewMix.currentTime : audio.currentTime;
+  // Into or out of the mixer, or still loading: start the preview over from
+  // where it was, on the right player, rather than race its own start-up.
+  if (before === QUIET_VOCALS || level === QUIET_VOCALS || audio.paused) {
+    void startPreview(song, from);
     return;
   }
   const token = previewToken;
   try {
-    await swapTrack(audio, songUrl(song, trackFor(song, off)));
+    await swapTrack(audio, songUrl(song, trackFor(song, level)));
   } catch {
     if (token === previewToken) showPreviewBar(song, 'that version would not load');
   }
-}
-
-/** True when what is playing right now is the instrumental. */
-function playingInstrumental(): boolean {
-  return currentSong !== null && vocalsOff && currentSong.instrumental !== null;
 }
 
 /** The game whose track is being swapped, so a second M — or a seek key, whose
@@ -1483,14 +1630,15 @@ function playingInstrumental(): boolean {
 let switchingTrack: Game | null = null;
 
 /**
- * Take the vocals out of the song being sung, or put them back: swap the
- * recording for its instrumental, or the other way round, at the same moment
- * of the song. The two files are cut from the same master and line up to the
- * sample, so the words stay where they were.
+ * Step the vocals of the song being sung: off and on, or through 30% with the
+ * experimental mixer.
  *
- * The game's clock is held while the new file loads, because the element
- * reads 0 until it has been seeked — scored against, that would be a jump
- * back to the top.
+ * On the mixer it is two gains and takes effect at once. On the <audio>
+ * element it is a swap of the recording for its instrumental, or back, at the
+ * same moment of the song; the two files line up to the sample, so the words
+ * stay where they were. The game's clock is held while the new file loads,
+ * because the element reads 0 until it has been seeked — scored against, that
+ * would be a jump back to the top.
  */
 async function toggleVocals(): Promise<void> {
   const current = game;
@@ -1501,31 +1649,41 @@ async function toggleVocals(): Promise<void> {
     return;
   }
 
-  vocalsOff = !vocalsOff;
-  // Sing again keeps it; the next song does not.
-  vocalsChoice = { id: song.id, off: vocalsOff };
-  showVocalsButton('sing-vocals', song, vocalsOff);
+  const setLevel = (level: number): void => {
+    vocals = level;
+    vocalsChoice = { id: song.id, level };      // Sing again keeps it; the next song does not
+    showVocalsButton('sing-vocals', song, level);
+  };
+  const said = (level: number): string =>
+    (level === 0 ? 'vocals off' : level === 1 ? 'vocals on' : `vocals ${Math.round(level * 100)}%`);
 
+  if (mix) {
+    setLevel(nextLevel(vocals));
+    mix.setVocals(vocals);
+    current.toast(said(vocals));
+    return;
+  }
+
+  // The element can only play one file: off or on, whatever the setting.
+  const before = vocals;
+  setLevel(before === 0 ? 1 : 0);
   const audio = element<HTMLAudioElement>('audio');
   const at = audio.currentTime;
   const wasPaused = audio.paused;
   switchingTrack = current;
   current.holdClock(true);
   try {
-    audio.src = songUrl(song, trackFor(song, vocalsOff));
+    audio.src = songUrl(song, trackFor(song, vocals));
     await mediaReady(audio);
     if (game !== current) return;          // the song was stopped meanwhile
     audio.currentTime = at;
     if (!wasPaused) await audio.play();
-    current.toast(vocalsOff ? 'vocals off' : 'vocals on');
+    current.toast(said(vocals));
   } catch (error) {
     if (game !== current) return;
-    // Put the setting and the track back as they were rather than leave the
-    // room with silence.
-    vocalsOff = !vocalsOff;
-    vocalsChoice = { id: song.id, off: vocalsOff };
-    showVocalsButton('sing-vocals', song, vocalsOff);
-    audio.src = songUrl(song, trackFor(song, vocalsOff));
+    // Put the track back as it was rather than leave the room with silence.
+    setLevel(before);
+    audio.src = songUrl(song, trackFor(song, vocals));
     await mediaReady(audio).catch(() => {});
     audio.currentTime = at;
     if (!wasPaused) void audio.play().catch(() => {});
@@ -1571,6 +1729,8 @@ function stopSong(): void {
   game?.stop();
   game = null;
   stopMics();
+  mix?.close();
+  mix = null;
 
   // Clearing src does not abort the resource already selected: load() does.
   // Otherwise the previous video keeps downloading in the background.
@@ -1704,9 +1864,8 @@ function deviceName(label: string): string {
  */
 function updateMicVisibility(): void {
   const micState = element('mic-state');
-  const audio = element<HTMLAudioElement>('audio');
   const working = micState.classList.contains('live');
-  micState.hidden = working && !audio.paused;
+  micState.hidden = working && !track().paused;
 }
 
 /**
@@ -1948,9 +2107,8 @@ async function showLeak(): Promise<void> {
  * did nothing at all while a song was playing.
  */
 function nudgeVolume(step: number): void {
-  const audio = element<HTMLAudioElement>('audio');
   settings.volume = Math.min(1, Math.max(0, Math.round((settings.volume + step) * 10) / 10));
-  audio.volume = settings.volume;
+  track().volume = settings.volume;
   saveSettings();
   game?.toast(settings.volume === 0
     ? 'music off'
@@ -2089,6 +2247,7 @@ function bindSettings(): void {
   const aec = element<HTMLInputElement>('aec');
   const showVideo = element<HTMLInputElement>('show-video');
   const preferInstrumental = element<HTMLInputElement>('prefer-instrumental');
+  const quietVocals = element<HTMLInputElement>('quiet-vocals');
   const practice = element<HTMLInputElement>('practice');
   const tuning = element<HTMLInputElement>('tuning-on');
 
@@ -2103,6 +2262,7 @@ function bindSettings(): void {
   aec.checked = settings.echoCancellation;
   showVideo.checked = settings.showVideo;
   preferInstrumental.checked = settings.preferInstrumental;
+  quietVocals.checked = settings.quietVocals;
   practice.checked = settings.practice;
   tuning.checked = settings.tuning;
 
@@ -2171,6 +2331,15 @@ function bindSettings(): void {
     void reopenMics();                // take effect now, not next song
   });
   showVideo.addEventListener('change', () => { settings.showVideo = showVideo.checked; saveSettings(); });
+  quietVocals.addEventListener('change', () => {
+    settings.quietVocals = quietVocals.checked;
+    saveSettings();
+    // The button's name depends on it. A song already playing keeps the
+    // player it started on; the next one picks the new setting up.
+    const song = shown[selectedIndex()];
+    if (song) showVocalsButton('preview-vocals', song, vocalsFor(song));
+    if (currentSong) showVocalsButton('sing-vocals', currentSong, vocals);
+  });
   preferInstrumental.addEventListener('change', () => {
     settings.preferInstrumental = preferInstrumental.checked;
     saveSettings();

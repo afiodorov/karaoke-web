@@ -270,8 +270,34 @@ own encoder leaves the result 25 ms behind the original.
 
 The switch is a gap of a fraction of a second, not a fade: the game's clock is
 held while the new file loads, so nothing is scored against the moment the
-element reads 0. Turning the vocals *down* rather than off would mean playing
-both files at once, sample-locked, through Web Audio — not done yet.
+element reads 0.
+
+### Experimental: vocals at 30%
+
+Off by default. **Experimental: vocals at 30%** in Settings makes the button
+and M step through **Vocals 100% → Vocals 30% → No vocals**.
+
+The recording is instrumental + vocals, so playing `recording × g +
+instrumental × (1 − g)` gives the vocals at level `g` with nothing new to
+generate. But the two share the whole band, so they have to play in lockstep:
+a millisecond of drift turns the band into a flanger. Two `<audio>` elements
+cannot hold that, so `src/mix.ts` decodes both files whole and starts them on
+the same sample through Web Audio, and the level is two gains — which is why,
+once a song is on it, the steps are instant.
+
+What it costs, and why it is opt-in:
+
+- With it on, a song with an instrumental downloads and decodes **both**
+  files before it starts (about 11 MB, a few seconds on household wifi), and
+  holds ~170 MB of decoded audio while it plays. Songs without an instrumental
+  are unaffected.
+- The preview only uses the mixer when 30% is chosen for that song.
+- Web Audio may reach the speakers a little earlier or later than the
+  `<audio>` element did, so the microphone delay may want a nudge.
+- If the mixer fails to load, the song plays on the plain element instead and
+  says so.
+
+With it off, nothing of this runs: the element plays one file, as above.
 
 ## Fixing a song whose words are out of time
 
@@ -382,6 +408,7 @@ against the `.mp3`, which is what UltraStar does too.
     src/parser.ts               UltraStar .txt chart parser
     src/pitch-processor.ts      AudioWorklet pitch detector (CAMDF)
     src/mic.ts                  getUserMedia + worklet plumbing
+    src/mix.ts                  EXPERIMENTAL: recording + instrumental in lockstep, for vocals at 30%
     src/scorer.ts               one singer's scoring; a Game holds one per player
     src/game.ts                 clock, media, canvas rendering
     src/main.ts                 song browser, previews, settings, screens
@@ -404,8 +431,8 @@ against the `.mp3`, which is what UltraStar does too.
 
 ## Not done yet
 
-- Vocals down rather than off: M is all-or-nothing (see **Singing without the
-  vocals**).
+- Vocals at 30% is experimental and opt-in (see **Singing without the
+  vocals**); the plain player is all-or-nothing.
 - Duets: the one duet chart in the library is sung as the P1 part only.
 - Rap notes (`R`/`G`) are scored like normal notes rather than ignoring pitch.
 - One singer at a time; no profiles or high-score table.

@@ -52,7 +52,7 @@
       title="Songs that fit inside this one's range (Shift+R)">&asymp;</button>
     <button id="preview-vocals" class="chip icon vocals-toggle" aria-pressed="false"
       aria-label="No vocals"
-      title="Hear it — and sing it — without the vocals (Shift+M)" hidden><span class="no-vocals-icon" aria-hidden="true"></span></button>
+      title="Hear it — and sing it — without the vocals (Shift+M)" hidden><span class="no-vocals-icon" aria-hidden="true"></span><span class="label"></span></button>
     <span id="preview-hint" class="preview-hint">Enter to sing &middot; Space to hush</span>
   </div>
   <audio id="preview-audio"></audio>
@@ -66,7 +66,7 @@
   <div class="sing-head">
     <button id="quit" class="ghost">Finish</button>
     <button id="sing-vocals" class="ghost vocals-toggle" aria-pressed="false"
-      title="Take the vocals out, or put them back (M)" hidden><span class="no-vocals-icon" aria-hidden="true"></span> No vocals</button>
+      title="Take the vocals out, or put them back (M)" hidden><span class="no-vocals-icon" aria-hidden="true"></span><span class="label">No vocals</span></button>
     <span id="now-playing"></span>
     <span class="hints">&larr; &rarr; skip &middot; &uarr; &darr; volume &middot; M vocals &middot; Space pause &middot; ? keys &middot; Esc finish</span>
     <span id="mic-state" class="mic-state"></span>
@@ -176,6 +176,13 @@
       <small>On songs with the <span class="no-vocals-icon" aria-hidden="true"></span>
       icon, which have an instrumental. M switches the vocals back on or off
       while singing.</small>
+    </label>
+    <label class="check">
+      <input id="quiet-vocals" type="checkbox">
+      Experimental: vocals at 30%
+      <small>The vocals button and M step through 100%, 30% and off. Songs
+      with the icon load both versions in full before they start, which takes
+      a few seconds longer. Leave it off if anything misbehaves.</small>
     </label>
     <label class="check">
       <input id="practice" type="checkbox">

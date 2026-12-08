@@ -64,7 +64,8 @@ sung an octave below the record scores exactly the same, and those cards say
 The quick way in is the **&asymp;** button on the preview bar, or **Shift+R**:
 it takes the range of the song you have landed on and shows everything that
 fits inside it. Sing one song well, press it, and the list becomes the songs
-in your range. **clear** puts the whole library back.
+in your range. It is a toggle — the button lights up, and pressing it again
+on the same song puts the whole library back, as does **clear**.
 
 Then let the arrow keys do the choosing:
 
@@ -74,7 +75,7 @@ Then let the arrow keys do the choosing:
 | Enter | sing the song you have landed on |
 | Space | hush the previews, or turn them back on. It sticks, so a quiet hunt stays quiet |
 | Shift+M | the **no-vocals** button: hear the preview without the vocals, and sing it that way |
-| Shift+R | the **&asymp;** button: show the songs that fit inside this one's range |
+| Shift+R | the **&asymp;** button: show the songs that fit inside this one's range, and again to come back |
 | Home / End | the first or last song in the list |
 | Esc | put the preview away |
 | &darr; / Enter | from the search box, straight into the list |

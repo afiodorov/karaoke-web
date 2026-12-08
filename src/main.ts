@@ -3,7 +3,7 @@ import { parseChart } from './parser';
 import { Mic } from './mic';
 import { Game, noteName, playerColour } from './game';
 import { reach, singable, spanOf } from './range';
-import type { Reach, Voice } from './range';
+import type { Reach, Span, Voice } from './range';
 import { MANIFEST_VERSION } from './types';
 import type { Difficulty, Manifest, Settings, SongEntry, SongResult } from './types';
 
@@ -494,17 +494,50 @@ function clearVoice(): void {
   anyOctave = false;
 }
 
+/** A song's range, held inside what the pickers can offer. */
+function voiceSpanOf(song: SongEntry): Span {
+  const span = spanOf(song);
+  const held = (midi: number): number => Math.max(VOICE_FLOOR, Math.min(VOICE_CEILING, midi));
+  return { low: held(span.low), high: held(span.high) };
+}
+
+/** Is the list narrowed to exactly this song's range? */
+function rangeIsFrom(song: SongEntry): boolean {
+  const span = voiceSpanOf(song);
+  return voiceLow === span.low && voiceHigh === span.high;
+}
+
 /**
  * Take a song's own range as the voice: the honest way to ask "what else can
  * I sing?", since the song you just got through is the one piece of evidence
  * about your range that nobody has to guess at.
+ *
+ * Pressing it again on the same song puts the whole library back. The key
+ * that narrows the list is the key that widens it: hunting for the way out
+ * of a filter you have just turned on is nobody's idea of a good time.
  */
 function voiceFromSong(song: SongEntry): void {
-  const span = spanOf(song);
-  voiceLow = Math.max(VOICE_FLOOR, Math.min(VOICE_CEILING, span.low));
-  voiceHigh = Math.max(VOICE_FLOOR, Math.min(VOICE_CEILING, span.high));
+  if (rangeIsFrom(song)) {
+    clearVoice();
+  } else {
+    const span = voiceSpanOf(song);
+    voiceLow = span.low;
+    voiceHigh = span.high;
+  }
   renderVoice();
+  showRangeButton(song);
   renderGrid();
+}
+
+/** Light the ≈ button while the list is narrowed to this song's range. */
+function showRangeButton(song: SongEntry): void {
+  const button = element<HTMLButtonElement>('preview-range');
+  const on = rangeIsFrom(song);
+  button.className = on ? 'chip icon on' : 'chip icon';
+  button.setAttribute('aria-pressed', String(on));
+  button.title = on
+    ? 'Back to the whole library (Shift+R)'
+    : "Songs that fit inside this one's range (Shift+R)";
 }
 
 /**
@@ -822,6 +855,7 @@ function showPreviewBar(song: SongEntry, hint?: string): void {
   bar.classList.toggle('hushed', hushed);
   element('preview-song').textContent = `${song.artist} — ${song.title}`;
   showVocalsButton('preview-vocals', song, vocalsOffFor(song));
+  showRangeButton(song);
   const sing = lastPick === 'click' ? 'Click it again to sing' : 'Enter to sing';
   element('preview-hint').textContent = hint
     ?? `${sing} · ${hushed ? 'Space to hear it' : 'Space to hush'}`;
@@ -2227,6 +2261,8 @@ async function main(): Promise<void> {
   element('range-clear').addEventListener('click', () => {
     clearVoice();
     renderVoice();
+    const song = shown[selectedIndex()];
+    if (song) showRangeButton(song);
     renderGrid();
   });
   element('queue-add').addEventListener('click', () => {

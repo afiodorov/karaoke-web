@@ -22,7 +22,7 @@
     </header>
     <div class="filters">
       <div id="languages" class="chips"></div>
-      <span class="filter-hint">Arrows preview &middot; Enter sings &middot; Shift+Enter queues &middot; type to search</span>
+      <span class="filter-hint">Arrows preview &middot; Enter sings &middot; Shift+Enter queues &middot; Shift+M no vocals &middot; type to search</span>
     </div>
     <div id="queue" class="queue" hidden></div>
   </div>
@@ -31,8 +31,9 @@
   <div id="preview-bar" class="preview-bar" hidden>
     <span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>
     <span id="preview-song" class="preview-song"></span>
-    <span id="preview-instrumental" class="no-vocals-icon" title="No-vocals version: M while singing" hidden></span>
     <button id="queue-add" class="chip">+ Queue</button>
+    <button id="preview-vocals" class="chip vocals-toggle" aria-pressed="false"
+      title="Hear it — and sing it — without the vocals (Shift+M)" hidden><span class="no-vocals-icon" aria-hidden="true"></span> No vocals</button>
     <span id="preview-hint" class="preview-hint">Enter to sing &middot; Space to hush</span>
   </div>
   <audio id="preview-audio"></audio>
@@ -45,6 +46,8 @@
   <canvas id="stage"></canvas>
   <div class="sing-head">
     <button id="quit" class="ghost">Finish</button>
+    <button id="sing-vocals" class="ghost vocals-toggle" aria-pressed="false"
+      title="Take the vocals out, or put them back (M)" hidden><span class="no-vocals-icon" aria-hidden="true"></span> No vocals</button>
     <span id="now-playing"></span>
     <span class="hints">&larr; &rarr; skip &middot; &uarr; &darr; volume &middot; M vocals &middot; Space pause &middot; ? keys &middot; Esc finish</span>
     <span id="mic-state" class="mic-state"></span>

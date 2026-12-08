@@ -59,6 +59,7 @@ Then let the arrow keys do the choosing:
 | &larr; &uarr; &rarr; &darr; | move along the covers. Whatever you land on starts playing quietly behind the list — the track from where the singing starts, with its music video if it has one |
 | Enter | sing the song you have landed on |
 | Space | hush the previews, or turn them back on. It sticks, so a quiet hunt stays quiet |
+| Shift+M | the **No vocals** button: hear the preview without the vocals, and sing it that way |
 | Home / End | the first or last song in the list |
 | Esc | put the preview away |
 | &darr; / Enter | from the search box, straight into the list |
@@ -70,8 +71,8 @@ preselected sings it straight away.
 **Just start typing** to search: every printable key goes to the search box, so
 a name can be typed from the grid without reaching for the mouse, and `/`
 focuses the box without typing anything. That costs the two single-letter
-shortcuts on this screen only — **Shift+S** opens Settings and **Shift+F** goes
-full screen here, because `s` and `f` now belong to "Shakira" and "Fallin'".
+shortcuts on this screen only — **Shift+S** opens Settings, **Shift+F** goes
+full screen and **Shift+M** takes the vocals out here, because `s` and `f` now belong to "Shakira" and "Fallin'".
 While singing they are plain `S` and `F` as they always were.
 
 **Shift+Enter queues a song** — or the **+ Queue** button on the bar at the
@@ -216,14 +217,21 @@ sung twice is not paid for twice.
 
 ## Singing without the vocals
 
-Songs with a **struck-through microphone** on their card (and in the bar at the
-bottom when they are selected) have an instrumental: the same recording with
-the singer removed. Press **M** while singing and the track switches to it at
+Songs with a **struck-through microphone** on their card have an instrumental:
+the same recording with the singer removed.
+
+Select one and the bar at the bottom has a **No vocals** button beside
+**+ Queue** (or Shift+M). The preview switches to the instrumental, because the
+preview is meant to be what you are about to sing, and the song starts that
+way. Moving to another song forgets it.
+
+While singing, **M** or the same button beside **Finish** switches the track at
 the same moment of the song; press again for the original.
 
 **Start songs without the vocals**, in Settings, makes the instrumental the
-default wherever there is one. M still switches either way, for that song
-only: one press mid-song does not change how every song after it starts. A
+default wherever there is one: the button starts lit. The button and M still
+switch either way, for that song only — one press does not change how every
+song after it starts. A
 song without an instrumental just plays the recording.
 
 The instrumental is a separate file beside the original, which is never

@@ -656,6 +656,7 @@ function select(index: number): void {
     selectedCard = card;
     card.classList.add('selected');
     selectedId = song.id;
+    vocalsChoice = null;         // a new song starts the way Settings says
     schedulePreview(song);
   }
   // Even when it was already the selection: an arrow key means "show me this".
@@ -708,7 +709,7 @@ function showPreviewBar(song: SongEntry, hint?: string): void {
   bar.hidden = false;
   bar.classList.toggle('hushed', hushed);
   element('preview-song').textContent = `${song.artist} — ${song.title}`;
-  element('preview-instrumental').hidden = !song.instrumental;
+  showVocalsButton('preview-vocals', song, vocalsOffFor(song));
   const sing = lastPick === 'click' ? 'Click it again to sing' : 'Enter to sing';
   element('preview-hint').textContent = hint
     ?? `${sing} · ${hushed ? 'Space to hear it' : 'Space to hush'}`;
@@ -743,7 +744,7 @@ async function startPreview(song: SongEntry): Promise<void> {
   showPreviewBar(song);
 
   audio.volume = 0;
-  audio.src = songUrl(song, song.audio);
+  audio.src = songUrl(song, trackFor(song, vocalsOffFor(song)));
   try {
     await mediaReady(audio, 15_000);
   } catch {
@@ -896,7 +897,7 @@ function browseKey(event: KeyboardEvent): boolean {
   // their jobs behind Shift on this screen; everywhere else they are as they
   // were. Space is not a character here — it hushes the preview.
   if (event.key === '/' || (event.key.length === 1 && event.key !== ' '
-    && !(event.shiftKey && (event.key === 'S' || event.key === 'F')))) {
+    && !(event.shiftKey && (event.key === 'S' || event.key === 'F' || event.key === 'M')))) {
     const search = element<HTMLInputElement>('search');
     event.preventDefault();
     if (event.key !== '/') {
@@ -940,6 +941,12 @@ function browseKey(event: KeyboardEvent): boolean {
         && !(event.target as HTMLElement).classList.contains('card')) return false;
       event.preventDefault();
       togglePreview();
+      return true;
+    case 'M':
+      // Shift+M: plain m is a letter, and goes to the search box.
+      if (selectedId === null) return false;
+      event.preventDefault();
+      void togglePreviewVocals();
       return true;
     case 'Escape':
       if (selectedId === null) return false;
@@ -1147,9 +1154,10 @@ async function startSong(song: SongEntry): Promise<void> {
   }
   if (superseded()) return;
 
-  vocalsOff = settings.preferInstrumental && song.instrumental !== null;
+  vocalsOff = vocalsOffFor(song);
+  showVocalsButton('sing-vocals', song, vocalsOff);
   const audio = element<HTMLAudioElement>('audio');
-  audio.src = songUrl(song, trackFor(song));
+  audio.src = songUrl(song, trackFor(song, vocalsOff));
   audio.volume = settings.volume;
 
   const video = element<HTMLVideoElement>('video');
@@ -1225,17 +1233,82 @@ async function startSong(song: SongEntry): Promise<void> {
 }
 
 /**
- * Whether the song being sung is on its instrumental. Starts from the
- * "without the vocals" setting; M flips it for this song only, and does not
- * touch the setting — one press mid-song should not change how every song
- * after it starts.
+ * Whether the song being sung is on its instrumental. Starts from the choice
+ * made on the preview bar, or else the "without the vocals" setting; M and
+ * the button flip it for this song only, and never touch the setting — one
+ * press mid-song should not change how every song after it starts.
  */
 let vocalsOff = false;
 
+/**
+ * The No vocals button, pressed or not, for one song: made on the preview bar
+ * so the preview plays exactly what will be sung, and carried into the song
+ * when it starts. Moving to another song forgets it.
+ */
+let vocalsChoice: { id: string; off: boolean } | null = null;
+
+/** Whether a song should play without its vocals, before anyone presses M. */
+function vocalsOffFor(song: SongEntry): boolean {
+  if (!song.instrumental) return false;
+  if (vocalsChoice?.id === song.id) return vocalsChoice.off;
+  return settings.preferInstrumental;
+}
+
 /** Which file to play for a song: the instrumental when the vocals are off
  *  and the song has one, otherwise the recording. */
-function trackFor(song: SongEntry): string {
-  return vocalsOff && song.instrumental ? song.instrumental : song.audio;
+function trackFor(song: SongEntry, off: boolean): string {
+  return off && song.instrumental ? song.instrumental : song.audio;
+}
+
+/** Show a No vocals button for a song that has an instrumental, lit when the
+ *  vocals are out. */
+function showVocalsButton(id: string, song: SongEntry, off: boolean): void {
+  const button = element<HTMLButtonElement>(id);
+  button.hidden = !song.instrumental;
+  button.setAttribute('aria-pressed', String(off));
+}
+
+/**
+ * Swap a playing element's track for the same song's other version, at the
+ * same moment. The two files are cut from one master and line up to the
+ * sample, so nothing jumps. Throws if the new file will not load.
+ */
+async function swapTrack(media: HTMLMediaElement, url: string): Promise<void> {
+  const at = media.currentTime;
+  const wasPaused = media.paused;
+  media.src = url;
+  await mediaReady(media);
+  media.currentTime = at;
+  if (!wasPaused) await media.play();
+}
+
+/**
+ * The No vocals button on the preview bar, or Shift+M on the song list: flip
+ * it for the preselected song, and let the preview play what was chosen.
+ */
+async function togglePreviewVocals(): Promise<void> {
+  const song = shown[selectedIndex()];
+  if (!song?.instrumental) return;
+  const off = !vocalsOffFor(song);
+  vocalsChoice = { id: song.id, off };
+  showVocalsButton('preview-vocals', song, off);
+
+  // Hushed, or still waiting for the arrows to settle: the preview picks the
+  // right file up when it starts.
+  if (hushed || previewing !== song || previewTimer !== null) return;
+  const audio = element<HTMLAudioElement>('preview-audio');
+  // Still loading: start over with the other file, rather than race the
+  // preview's own seek to the first line.
+  if (audio.paused) {
+    void startPreview(song);
+    return;
+  }
+  const token = previewToken;
+  try {
+    await swapTrack(audio, songUrl(song, trackFor(song, off)));
+  } catch {
+    if (token === previewToken) showPreviewBar(song, 'that version would not load');
+  }
 }
 
 /** True when what is playing right now is the instrumental. */
@@ -1267,6 +1340,9 @@ async function toggleVocals(): Promise<void> {
   }
 
   vocalsOff = !vocalsOff;
+  // Sing again keeps it; the next song does not.
+  vocalsChoice = { id: song.id, off: vocalsOff };
+  showVocalsButton('sing-vocals', song, vocalsOff);
 
   const audio = element<HTMLAudioElement>('audio');
   const at = audio.currentTime;
@@ -1274,7 +1350,7 @@ async function toggleVocals(): Promise<void> {
   switchingTrack = current;
   current.holdClock(true);
   try {
-    audio.src = songUrl(song, trackFor(song));
+    audio.src = songUrl(song, trackFor(song, vocalsOff));
     await mediaReady(audio);
     if (game !== current) return;          // the song was stopped meanwhile
     audio.currentTime = at;
@@ -1285,7 +1361,9 @@ async function toggleVocals(): Promise<void> {
     // Put the setting and the track back as they were rather than leave the
     // room with silence.
     vocalsOff = !vocalsOff;
-    audio.src = songUrl(song, trackFor(song));
+    vocalsChoice = { id: song.id, off: vocalsOff };
+    showVocalsButton('sing-vocals', song, vocalsOff);
+    audio.src = songUrl(song, trackFor(song, vocalsOff));
     await mediaReady(audio).catch(() => {});
     audio.currentTime = at;
     if (!wasPaused) void audio.play().catch(() => {});
@@ -1856,6 +1934,15 @@ async function main(): Promise<void> {
   element('queue-add').addEventListener('click', () => {
     const song = shown[selectedIndex()];
     if (song) enqueue(song);
+  });
+  element('preview-vocals').addEventListener('click', () => {
+    void togglePreviewVocals();
+    // Back to the card, so the arrows and Enter carry on from where they were.
+    selectedCard?.focus({ preventScroll: true });
+  });
+  element('sing-vocals').addEventListener('click', (event) => {
+    void toggleVocals();
+    (event.currentTarget as HTMLElement).blur();   // Space must keep pausing
   });
 
   document.addEventListener('keydown', (event) => {

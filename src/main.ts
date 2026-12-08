@@ -2,6 +2,7 @@ import './style.css';
 import { parseChart } from './parser';
 import { Mic } from './mic';
 import { MixPlayer } from './mix';
+import { bindLibrary } from './library';
 import { Game, noteName, playerColour } from './game';
 import { reach, singable, spanOf } from './range';
 import type { Reach, Span, Voice } from './range';
@@ -2494,10 +2495,10 @@ async function main(): Promise<void> {
   });
 
   document.addEventListener('keydown', (event) => {
-    // While Settings is open its own controls own the keyboard: arrows move
-    // sliders, Esc closes the dialog. Acting on those here too would nudge the
-    // song about behind the dialog.
-    if (element<HTMLDialogElement>('settings').open) return;
+    // While a dialog is open its own controls own the keyboard: arrows move
+    // sliders, Esc closes the dialog, letters go into Add songs' search.
+    // Acting on those here too would nudge the song about behind the dialog.
+    if (document.querySelector('dialog[open]')) return;
     // On the song list the arrows move the selection, which is also where the
     // search box's own Down and Enter are handled — so this comes before the
     // typing check, and only the keys it claims are taken.
@@ -2630,6 +2631,23 @@ async function main(): Promise<void> {
   renderLanguages();
   renderVoice();
   renderQueue();
+  renderGrid();
+  void bindLibrary({ songsChanged: reloadSongs, opening: stopPreview });
+}
+
+/** Fetch the song list again — a downloaded song has just been added — and
+ *  redraw it, keeping the search, the filters and the queue as they are. */
+async function reloadSongs(): Promise<void> {
+  try {
+    const response = await fetch('songs.json', { cache: 'no-store' });
+    const manifest = await response.json() as Manifest;
+    if (manifest.version !== MANIFEST_VERSION) return;
+    songs = manifest.songs;
+  } catch {
+    return;
+  }
+  renderLanguages();
+  renderVoice();
   renderGrid();
 }
 

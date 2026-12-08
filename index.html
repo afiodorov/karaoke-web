@@ -18,6 +18,8 @@
       <h1>Sing</h1>
       <input id="search" type="search" placeholder="Search artist or title…" autocomplete="off">
       <span id="count" class="count"></span>
+      <button id="open-library" class="ghost" hidden
+        title="Find songs on USDB and add them to the library">Add songs<span id="library-badge" class="badge" hidden></span></button>
       <button id="open-settings" class="ghost">Settings</button>
     </header>
     <div class="filters">
@@ -198,6 +200,28 @@
     </label>
     <menu><button value="close" class="primary">Done</button></menu>
   </form>
+</dialog>
+
+<!-- The admin's: search USDB, queue downloads, watch them arrive. -->
+<dialog id="library" class="library">
+  <form method="dialog" class="title-row">
+    <h2>Add songs</h2>
+    <button value="close" class="ghost">Done</button>
+  </form>
+  <p id="usdb-missing" class="warn" hidden>The server has no USDB login yet
+  (USDB_USER and USDB_PASSWORD), so searching and downloading will fail.</p>
+  <form id="usdb-form" class="usdb-form">
+    <input id="usdb-query" type="search" autocomplete="off" spellcheck="false"
+      placeholder="Artist, title, or Artist - Title" aria-label="Search USDB">
+    <button class="primary">Search USDB</button>
+  </form>
+  <ul id="usdb-results" class="usdb-results"></ul>
+  <h3>Queue</h3>
+  <small class="explain">Each song is downloaded, given an instrumental, and
+  timed against its own vocals before it appears in the list: about two
+  minutes a song, one at a time. A timing that is clearly off is fixed; one
+  that only might be is left for you to try.</small>
+  <ul id="jobs" class="jobs"></ul>
 </dialog>
 
 <script type="module" src="/src/main.ts"></script>

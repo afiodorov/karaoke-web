@@ -296,6 +296,37 @@ About a minute per song on a 12-core CPU. The script's docstring has the
 install line and says why the MP3 is encoded by ffmpeg and not Demucs: Demucs's
 own encoder leaves the result 25 ms behind the original.
 
+## Adding songs
+
+The admin gets an **Add songs** button beside Settings: search
+[USDB](https://usdb.animux.de) by artist or title ("Artist - Title" searches
+both), press Queue, and the song turns up in the list about two minutes later
+— nobody else sees the button. On the server, `scripts/songd.py` takes the
+queue one song at a time:
+
+1. **download** — chart, audio, video and art, by
+   [USDB Syncer](https://github.com/bohning/usdb_syncer) driven headless
+   (`scripts/usdb.py`)
+2. **fix** — audio that is not MP3 becomes MP3; AV1, VP9 and HEVC video becomes
+   H.264, which every browser plays
+3. **separate** — Demucs makes the `[INSTR]` track, and keeps the vocals
+4. **timing** — the chart is slid against those separated vocals
+   (`scripts/timing.py`). A clear GAP error is fixed in the chart; anything
+   less clear is shown with a **Move words** button to try it
+5. **publish** — the finished folder is renamed into the library and its row
+   added to `songs.json`
+
+Nothing enters the library until all five are done, and a song already there
+is never touched. A failed job says why, with Retry, and its log.
+
+**The timing check is cautious on purpose.** It only rewrites `#GAP` when the
+singing is found confidently, every 30-second stretch of the song agrees to
+within 0.1 s, and the error is under 2 s. Songs repeat, so a search over a
+wider range can lock onto the next chorus as confidently as the right one: on
+the test set it put "Too Good At Goodbyes" at +10.3 s, all windows agreeing,
+when the real error was −0.16 s. So a far match is only ever a suggestion, and
+a chart that drifts across the song is reported as one no GAP can fix.
+
 ## Fixing a song whose words are out of time
 
 Some charts are written against a different cut of the track, so the lyrics run
@@ -391,9 +422,14 @@ change applies at once, mid-song, without restarting the track.
 
 ## Deploying
 
-    ./scripts/deploy.sh              # dry run, audio + artwork only (~700 MB)
-    ./scripts/deploy.sh --go
-    ./scripts/deploy.sh --go --video # with the music videos (~7.3 GB)
+    ./scripts/deploy.sh                 # dry run
+    ./scripts/deploy.sh --go            # the app, gapd and songd
+    ./scripts/deploy.sh --go --push-songs [--video]  # songs only this machine has
+    ./scripts/deploy.sh --go --pull-songs            # the server's new songs, here
+
+**The server owns the library.** Songs are added there, from the app, so
+`songs.json` is rebuilt from the server's own disk on every deploy and never
+sent up. Pushing and pulling songs only ever adds files the other side lacks.
 
 Serve it over HTTPS — the microphone will not work otherwise. See
 `Caddyfile.example` (or `deploy/`, which gates on Google accounts instead of a
@@ -417,7 +453,12 @@ against the `.mp3`, which is what UltraStar does too.
     src/scorer.ts               one singer's scoring; a Game holds one per player
     src/game.ts                 clock, media, canvas rendering
     src/main.ts                 song browser, previews, settings, screens
+    src/library.ts              Add songs: USDB search and the download queue (admin only)
     scripts/scan_songs.py       library -> public/songs.json (read only)
+    scripts/songd.py            the download queue on the server: download, fix, separate, time, publish
+    scripts/usdb.py             USDB Syncer, headless: search and download one song
+    scripts/timing.py           a chart's timing against its separated vocals
+    deploy/songd/               songd's container: ffmpeg, Demucs, USDB Syncer
     scripts/make_instrumentals.py  Demucs -> "<song> [INSTR].mp3" beside each song (adds files only)
     scripts/deploy.sh           build + rsync to the server
     tests/                      Vitest

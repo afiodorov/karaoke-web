@@ -1,0 +1,52 @@
+# The song downloader, for the family karaoke site.
+#
+# Paste this service into the box's docker-compose.yml, copy
+# deploy/songd/Dockerfile to songd/Dockerfile beside it, add the /__songd/*
+# route from deploy/Caddyfile.sing to the Caddyfile, and put the USDB login
+# in .env:
+#
+#   USDB_USER=...
+#   USDB_PASSWORD=...
+#
+# YouTube asks a server to "confirm you're not a bot". A cookies.txt from a
+# private window signed in to a spare Google account, saved as
+# /srv/sing/songd-state/youtube-cookies.txt, gets past that; see usdb.py.
+#
+# The image is the runtime only (ffmpeg, Demucs, USDB Syncer); the code is
+# mounted from /srv/sing/songd, pushed by deploy.sh, like gapd.
+#
+# It runs as the owner of the library, not as root, so the songs it adds
+# belong to the same user as the rest. It writes into the library only by
+# renaming a finished song folder into place; see songd.py.
+
+  songd:
+    build: ./songd
+    image: sing-songd
+    restart: unless-stopped
+    user: "1000:1000"
+    command: ["/opt/songd/bin/python", "-s", "/app/songd.py"]
+    environment:
+      SONGS: /songs
+      MANIFEST: /manifest/songs.json
+      STATE: /state
+      BACKUPS: /backups
+      ALLOWLIST: /allowlist/family-emails.txt
+      DEMUCS: /opt/demucs/bin/demucs
+      DEMUCS_JOBS: "4"
+      YT_COOKIES: /state/youtube-cookies.txt
+      HOME: /state/home
+      PORT: "8000"
+      USDB_USER: ${USDB_USER:-}
+      USDB_PASSWORD: ${USDB_PASSWORD:-}
+    volumes:
+      - /srv/sing/songd:/app:ro
+      - /srv/sing/songs:/songs:rw
+      # songs.json, which gets one new row per song.
+      - /srv/sing/app:/manifest:rw
+      # The queue and the work folders. Songs are built here and copied in.
+      - /srv/sing/songd-state:/state:rw
+      - /srv/sing/chart-backups:/backups:rw
+      - ./oauth2-proxy-google:/allowlist:ro
+    # Demucs takes every core it is given; leave some for everything else.
+    cpus: 8
+    networks: [staging]

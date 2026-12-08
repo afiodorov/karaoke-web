@@ -66,6 +66,14 @@
 				reverse_proxy gapd:8000
 			}
 
+			# Adding songs: the admin searches USDB and queues downloads, and
+			# songd builds each song (instrumental, timing check) before it
+			# enters the library. Everyone signed in can reach it; songd
+			# answers 403 to all but the admin, the same way gapd does.
+			handle /__songd/* {
+				reverse_proxy songd:8000
+			}
+
 			# The song library: 7.3 GB of audio, art and video straight off
 			# the disk. file_server does Range requests, which is what makes
 			# seeking inside a 61 MB video work.

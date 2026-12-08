@@ -77,7 +77,9 @@ def song_audio(folder):
     return cands[0] if cands else None
 
 
-def separate(demucs, source, target, jobs):
+def separate(demucs, source, target, jobs, vocals_to=None):
+    """Write the instrumental to `target`; with `vocals_to`, keep the vocals
+    stem there too, as WAV (the song pipeline times the chart against it)."""
     with tempfile.TemporaryDirectory(prefix="instr-") as tmp:
         subprocess.run(
             [demucs, "--two-stems=vocals", "-n", "htdemucs", "-j", str(jobs),
@@ -93,6 +95,8 @@ def separate(demucs, source, target, jobs):
                 check=True,
             )
             os.rename(part, target)
+            if vocals_to:
+                shutil.move(os.path.join(tmp, "htdemucs", "vocals.wav"), vocals_to)
         finally:
             if os.path.exists(part):
                 os.remove(part)

@@ -427,3 +427,54 @@ output { color: var(--text); font-variant-numeric: tabular-nums; }
 .tuning[hidden] { display: none; }
 
 .mic-state[hidden] { display: none; }
+
+/* Add songs: the admin's USDB search and download queue. */
+.badge {
+  display: inline-block; margin-left: 6px; min-width: 18px; padding: 0 5px;
+  border-radius: 9px; background: var(--accent); color: #2a1f00;
+  font-size: 11px; font-weight: 700; line-height: 18px; text-align: center;
+}
+.badge[hidden] { display: none; }
+dialog.library { max-width: 640px; width: calc(100vw - 48px); }
+.library .title-row { display: flex; align-items: center; justify-content: space-between; }
+.library .title-row h2 { margin: 0; }
+.library h3 { margin: 22px 0 4px; font-size: 15px; }
+.library .explain { display: block; font-size: 12px; color: var(--muted); margin-bottom: 10px; line-height: 1.45; }
+.library .warn { color: #fbbf24; font-size: 13px; }
+.library .warn[hidden] { display: none; }
+.usdb-form { display: flex; gap: 8px; margin: 16px 0 10px; }
+.usdb-form input {
+  flex: 1; background: var(--panel); color: var(--text); font: inherit;
+  border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px;
+}
+.usdb-results, .jobs { list-style: none; margin: 0; padding: 0; }
+.usdb-results { max-height: 34vh; overflow-y: auto; }
+.usdb-results li, .jobs li {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 2px; border-bottom: 1px solid var(--line); font-size: 14px;
+}
+.usdb-results .what small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.library li.empty { color: var(--muted); font-size: 13px; border: 0; }
+.library .chip:disabled { opacity: 0.55; cursor: default; filter: none; }
+.jobs { max-height: 40vh; overflow-y: auto; }
+.jobs li.job { display: block; }
+.jobs .head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.jobs .status { color: var(--muted); font-size: 12.5px; margin-top: 3px; }
+.jobs .state-failed .status { color: #fca5a5; }
+.jobs .state-done .status { color: #86efac; }
+.jobs .timing { font-size: 12.5px; margin-top: 3px; color: var(--muted); }
+.jobs .timing.applied, .jobs .timing.ok { color: #86efac; }
+.jobs .timing.suggest, .jobs .timing.drift { color: #fbbf24; }
+.jobs .actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.jobs .actions .chip { font-size: 12px; padding: 3px 10px; }
+.jobs .steps { display: inline-flex; gap: 4px; flex: none; }
+.jobs .steps i { width: 18px; height: 5px; border-radius: 3px; background: var(--line); }
+.jobs .steps i.done { background: #86efac; }
+.jobs .steps i.now { background: var(--accent); animation: step-pulse 1.2s ease-in-out infinite; }
+@keyframes step-pulse { 50% { opacity: 0.35; } }
+.jobs .log {
+  max-height: 180px; overflow: auto; margin: 6px 0 0; padding: 8px;
+  background: #0a0c1c; border-radius: 8px; font-size: 11px; color: var(--muted);
+  white-space: pre-wrap; word-break: break-word;
+}
+.jobs .log[hidden] { display: none; }

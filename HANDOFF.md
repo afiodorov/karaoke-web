@@ -22,6 +22,11 @@ songs.
 | `scripts/vocal_signal.py` | mid-minus-side vocal isolator used by the checker |
 | `scripts/deploy.sh` | build + rsync to the server. Run 2026-12-07. |
 | `scripts/gapd.py` | the admin's gap corrections, written into the chart on the box |
+| `scripts/songd.py` | the admin's song downloads: a queue, one worker, five steps; see "Adding songs" |
+| `scripts/usdb.py` | USDB Syncer as a library: search, and download one song headless |
+| `scripts/timing.py` | the chart against Demucs's vocals stem; decides fix / suggest / drift / unsure |
+| `src/library.ts` | the Add songs dialog |
+| `deploy/songd/`, `deploy/songd.yml` | songd's image and compose service |
 | `deploy/` | the box's side: Caddy site block, the Google oauth2-proxy, gapd, the email allowlist |
 | `CHART-TIMING.md` | which charts were mistimed, what was changed, and why |
 
@@ -261,10 +266,15 @@ and `main.ts`'s `applySingerCount` opens or stops the microphone to match.
 at `/srv/sing`; videos have not been sent yet (`--go --video` tops them up, and
 rsync is incremental so it only moves the mp4s).
 
-- `./scripts/deploy.sh` dry-runs by default; `--go` sends audio and art
-  (~700 MB), `--go --video` sends videos too (~7.3 GB). Defaults to
-  `HOST=linuxbox`, `REMOTE=/srv/sing`. It also pushes `gapd.py` and
-  `fix_gap.py`, so a deploy is how the gap service gets updated.
+- `./scripts/deploy.sh` dry-runs by default; `--go` sends the app and the
+  code of both services (gapd, songd). Defaults to `HOST=linuxbox`,
+  `REMOTE=/srv/sing`.
+- **The server owns the library** (since 2026-12-08, when songs started being
+  added from the app). The app goes up without `songs.json`; the script then
+  rescans the server's library into it, with `song-overrides.json` pushed
+  alongside so the two old overrides survive. Media is sent only with
+  `--push-songs` (`--ignore-existing`, so it never replaces anything there);
+  `--pull-songs` brings the server's new songs to this machine the same way.
 - **The server owns the charts.** Corrections are made on the box, so `*.txt`
   is pushed with `--ignore-existing`: a new song gets its chart, an existing
   one is never overwritten. Without that every deploy would silently revert
@@ -322,8 +332,8 @@ video work. No application code is involved in authentication at all.
 
 ### The admin, and gap corrections
 
-`scripts/gapd.py` is the only thing in this project that runs code on the
-server. Everything else is Caddy serving files.
+`scripts/gapd.py` and `scripts/songd.py` are the only things in this project
+that run code on the server. Everything else is Caddy serving files.
 
 The tuning keys have always POSTed to `/__gap`. In dev that is Vite
 middleware, which records the correction in `song-overrides.json` and answers
@@ -350,6 +360,47 @@ chart, the other two households, and UltraStar on the desktop.
   `gapd` clears the song's `gapOffset` from the served `songs.json`. Both are
   necessary: `gapOffsetFor` is `localStorage ?? song.gapOffset ?? 0`, so a
   correction living in the chart *and* still remembered would be applied twice.
+
+### Adding songs: songd
+
+`/__songd/*` goes to `songd`, a container built from `deploy/songd/Dockerfile`
+(ffmpeg, Demucs on torch 2.0 CPU, USDB Syncer; ~3.7 GB) that runs the code
+deploy.sh pushes to `/srv/sing/songd`. Same admin rule as gapd, same
+`X-Auth-Request-User` trust, and POSTs must be JSON so another site cannot
+drive the admin's session with a form.
+
+- **One worker, jobs in sqlite** (`/srv/sing/songd-state/songd.db`). A job
+  running when the container stops starts again on the next boot. Demucs takes
+  every core it is given, so two at once would only make both slower.
+- **The library is touched once per song**: the finished folder is copied in
+  as `.songd-<job>` and renamed into place. The scanner skips dot folders. A
+  folder of the same name (compared NFC and case-folded, because macOS writes
+  NFD) means the job fails without changing anything.
+- **songs.json gets one row**, via `scan_songs.upsert_entry`; every other row
+  is left exactly as it was, so gapd's cleared `gapOffset`s stay cleared.
+- **It runs as uid 1000**, the library's owner. (gapd runs as root, so a chart
+  it rewrites becomes root's. Harmless so far, worth fixing the same way.)
+- **USDB needs a login** for everything, even a song page: `USDB_USER` and
+  `USDB_PASSWORD` in the `.env` beside the box's compose file. The download itself runs in a
+  process of its own per job: the syncer keeps global state and posts Qt
+  events (which want a `QCoreApplication`), and a process is what Cancel can
+  kill. It calls the syncer's `_SongLoader._run_inner`, not `run`, because
+  `run` logs a failure and returns as if it had worked.
+- **YouTube refuses the box's IP** ("Sign in to confirm you're not a bot"),
+  on every player client. `/srv/sing/songd-state/youtube-cookies.txt`, a
+  Netscape cookies file from a private window signed in to a *spare* Google
+  account, is fed to the syncer's own `DangerouslyUseYtCookies` and
+  `GetYtCookies` hooks, so a download that meets the check is retried signed
+  in. Expect to re-export it every few weeks or months.
+- **Timing** (`timing.py`): numpy, so it searches ±15 s. The verdict comes only
+  from the ±2 s search, where the sigma thresholds were set; a far match is a
+  suggestion, never a fix (see the README for the chorus trap). A best lag at
+  the very edge of a search range is treated as no answer. Validated on ten
+  songs with planted errors of +0.8, −0.5 and −5 s: no wrong answer was ever
+  "fix" or a confident suggestion. An automatic fix backs the USDB chart up to
+  `chart-backups` first, like gapd.
+- Image changes need `docker compose up -d --build songd` on the box; code
+  changes need only a deploy and `docker compose restart songd`.
 
 ## Long term: get rid of the JSON
 

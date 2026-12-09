@@ -126,31 +126,25 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   estimate jitters by milliseconds and clicks between chunks. A rewind sings
   over the line again, a pause records nothing, and nothing is recorded while
   a track swap is in flight (the element reads 0 until seeked).
-- **Downloads are lined up with the original singer, not trusted to the mic
-  delay.** Over AirPods a take came in 290 ms late with the mic delay at
-  60 ms: the singer sings to what they hear. `measureLag` compares where
-  syllables start in the take and in the original vocals (recording minus
-  instrumental, decoded at 8 kHz) and the take is shifted by that one number.
-  Trusted only at ≥ 6 MADs *and* when both halves of what was sung agree to
-  40 ms; noise takes score 3–5 and their halves disagree. Two traps found the
-  hard way: the jump from a take's digital silence to a live mic (a skip, a
-  resume) is the biggest onset in the file, so the first 30 ms after silence
-  are ignored; and halves are split by recorded frames, not by the clock.
-  Songs without an instrumental are left as recorded — against the full mix
-  the drums win and the answer is wrong.
-- **The mic delay is learned, per output device** (`src/calibration.ts`).
-  Each lined-up take gives "delay in use + measured lag" for the device the
-  song played on (Chrome's "Default - AirPods Pro" label); the next song on
-  that device uses the median of the last five. A value nobody measured (the
-  old slider value, or the slider just dragged) is used only until the first
-  measurement and never averaged in. The take is placed by the mic delay
-  *less* `PITCH_LAG_SAMPLES` (3584, ~75 ms at 48 kHz): the scorer sees a
-  note's pitch that late, because the worklet's volume gate reads the oldest
-  quarter of its window — measured by running the worklet on a tone, 67–74
-  ms. Without that, the learned delay would be 75 ms short for scoring.
-  Checked end to end with the original vocals as a fake microphone, 300 ms
-  late: the first song measured 340 ms and set 400 ms, the second came out
-  "already in time".
+- **The take is placed by the mic delay, which is kept per output device**
+  (`src/calibration.ts`, keyed by Chrome's "Default - AirPods Pro" label).
+  Over AirPods a singer is ~0.25 s behind the game; laptop speakers, a few
+  ms. The take is placed by the mic delay *less* `PITCH_LAG_SAMPLES` (3584,
+  ~75 ms at 48 kHz): the scorer sees a note's pitch that late, because the
+  worklet's volume gate reads the oldest quarter of its window — measured by
+  running the worklet on a tone, 67–74 ms. So one slider value is right for
+  both the scorer and the download.
+- **Do not learn the delay from the singing.** It was built and shipped:
+  line the take up with the original vocals (recording minus instrumental)
+  by syllable onsets, shift the download, and learn the delay per device.
+  It passed on Juanes and on a fake mic playing the real vocals, and failed
+  on a person singing "Happy New Year": steady songs put a syllable every
+  0.3 s, and onsets *and* pitch classes matched one syllable off nearly as
+  well as in time, so it shifted the take a syllable early. A delay set by
+  ear (240 ms on AirPods) gave a download that was right. If this comes
+  back, it should be a deliberate calibration — clapping along to clicks a
+  second apart, where nothing repeats inside the range searched — not a
+  guess from a song.
 - **↑ ↓ are the vocals in 5% steps; Shift+↑ ↓ the music.** M goes off → 30%
   → 100% → off, and any in-between level counts as the 30% stop, so M from
   10% goes to 100%. The same on every song: one without an instrumental

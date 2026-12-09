@@ -1,21 +1,18 @@
 /**
- * The microphone delay, learned per output device.
+ * The microphone delay, remembered per output device.
  *
  * A singer sings to what they hear, and what they hear depends on what is
  * playing it: laptop speakers are a few milliseconds behind the game, AirPods
- * about 0.3 s. One number in Settings cannot be right for both, and nobody
- * remembers to move it when they put their headphones in. So the delay is
- * kept per output device, by the name the browser gives it, and set from
- * measurement: after every song whose take could be lined up with the
- * original singer (see `measureLag`), the delay that would have put it in
- * time is recorded for the device the song played on, and the next song on
- * that device uses the median of the last few.
+ * a quarter of a second. One number cannot be right for both, and nobody
+ * remembers to move it when they put their headphones in, so the slider's
+ * value is kept per output device, by the name the browser gives it.
  *
- * A value nobody measured — what the slider was at before any of this, or
- * where somebody has just dragged it — is kept apart from the measurements:
- * it is used until the first song is measured, and never averaged in. A
- * guess of 60 ms beside one AirPods measurement of 410 is not a median of
- * 235; it is a guess that turned out wrong.
+ * It was once learned from the take after every song, by lining the singer
+ * up with the original vocals. That is gone: on a steady song like "Happy New
+ * Year" syllables come every 0.3 s, and both onsets and pitch classes matched
+ * one syllable off nearly as well as in time — it picked the wrong one and
+ * the download came out early. A value set by ear was right. `measured` is
+ * still read, for stores written while it existed.
  */
 
 export const DELAYS_KEY = 'sing.delays.v2';
@@ -91,12 +88,6 @@ export function delayFor(delays: Delays, device: string): number | null {
     ? sorted[middle] as number
     : ((sorted[middle - 1] as number) + (sorted[middle] as number)) / 2;
   return Math.round(clamp(median) / 5) * 5;
-}
-
-/** One more song's measurement for a device. */
-export function recordDelay(delays: Delays, device: string, ms: number): Delays {
-  const measured = [...(delays[device]?.measured ?? []), clamp(ms)].slice(-KEEP);
-  return { ...delays, [device]: { measured } };
 }
 
 /** The slider: what the person set replaces what was measured, until the

@@ -130,7 +130,6 @@
     <p id="result-best" class="result-best" hidden></p>
     <div id="result-take" class="result-take" hidden>
       <div id="result-take-buttons" class="row"></div>
-      <p id="result-take-sync" class="result-take-why" hidden></p>
       <p class="result-take-why">Kept in this browser only, and gone once the next song starts.</p>
     </div>
     <div class="row">
@@ -180,7 +179,7 @@
     </label>
     <label class="advanced">Microphone delay: <output id="delay-out"></output>
       <input id="delay" type="range" min="0" max="800" step="5">
-      <small>Learned after every song, separately for each set of headphones or speakers.</small>
+      <small>Remembered separately for each set of headphones or speakers. Bluetooth headphones need a lot more than speakers — AirPods around 250 ms.</small>
     </label>
     <label class="advanced">Noise gate: <output id="threshold-out"></output>
       <input id="threshold" type="range" min="0.01" max="0.3" step="0.01">

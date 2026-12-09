@@ -1,7 +1,7 @@
 // The take: microphone chunks placed on the song's timeline.
 
 import { describe, expect, it } from 'vitest';
-import { REANCHOR, Take, measureLag, mixWav, resample, shiftEarlier, voiceWav, wav } from '../src/take';
+import { REANCHOR, Take, mixWav, resample, voiceWav, wav } from '../src/take';
 import type { SongClock } from '../src/take';
 
 const RATE = 1000;          // small, so a second is 1000 samples
@@ -137,61 +137,5 @@ describe('the files', () => {
   it('resamples to the music rate', () => {
     const out = resample(new Float32Array([0, 1]), 1, 2);
     expect(Array.from(out)).toEqual([0, 0.5, 1, 1]);
-  });
-});
-
-/** Syllables: tone bursts at seeded random moments, the same moments for the
- *  singer and the original, each at their own pitch. */
-function syllables(seconds: number, rate: number, late: number, pitch: number, seed = 7): Float32Array {
-  const out = new Float32Array(seconds * rate);
-  let state = seed;
-  const random = (): number => {
-    state = (state * 1103515245 + 12345) % 2 ** 31;
-    return state / 2 ** 31;
-  };
-  for (let t = 1; t < seconds - 2; t += 0.25 + random() * 0.5) {
-    const start = Math.round((t + late) * rate);
-    const length = Math.round((0.1 + random() * 0.15) * rate);
-    for (let i = 0; i < length && start + i < out.length; i += 1) {
-      if (start + i >= 0) out[start + i] = 0.3 * Math.sin((2 * Math.PI * pitch * i) / rate);
-    }
-  }
-  // A live microphone is never exactly silent.
-  for (let i = 0; i < out.length; i += 1) out[i] = (out[i] as number) + (random() - 0.5) * 0.002;
-  return out;
-}
-
-describe('lining the take up with the song', () => {
-  const reference = syllables(60, 8000, 0, 300);
-
-  it('finds a singer who came in late, as over Bluetooth headphones', () => {
-    const lag = measureLag(syllables(60, 44_100, 0.25, 180), 44_100, reference, 8000);
-    expect(lag).not.toBeNull();
-    expect(lag as number).toBeCloseTo(0.25, 1);
-  });
-
-  it('finds one who came in early', () => {
-    expect(measureLag(syllables(60, 44_100, -0.12, 180), 44_100, reference, 8000) as number).toBeCloseTo(-0.12, 1);
-  });
-
-  it('leaves a take of noise alone', () => {
-    let state = 3;
-    const noise = new Float32Array(60 * 44_100).map(() => {
-      state = (state * 1103515245 + 12345) % 2 ** 31;
-      return (state / 2 ** 31 - 0.5) * 0.02;
-    });
-    expect(measureLag(noise, 44_100, reference, 8000)).toBeNull();
-  });
-
-  it('will not guess from a few seconds', () => {
-    const short = syllables(60, 44_100, 0.25, 180);
-    short.fill(0, 5 * 44_100);
-    expect(measureLag(short, 44_100, reference, 8000)).toBeNull();
-  });
-
-  it('moves samples earlier, or later, keeping the length', () => {
-    const samples = new Float32Array([1, 2, 3, 4]);
-    expect(Array.from(shiftEarlier(samples, 1, 1))).toEqual([2, 3, 4, 0]);
-    expect(Array.from(shiftEarlier(samples, 1, -1))).toEqual([0, 1, 2, 3]);
   });
 });

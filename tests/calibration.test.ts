@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_DELAY, UNNAMED_OUTPUT, delayFor, outputName, parseDelays, recordDelay, setDelay,
+  UNNAMED_OUTPUT, delayFor, outputName, parseDelays, setDelay,
 } from '../src/calibration';
 
 describe('the delay per device', () => {
@@ -10,29 +10,21 @@ describe('the delay per device', () => {
     expect(delayFor({}, 'AirPods Pro')).toBeNull();
   });
 
-  it('takes the median of the last five, to the slider step', () => {
-    let delays = {};
-    for (const ms of [340, 352, 900, 361, 10, 348]) delays = recordDelay(delays, 'AirPods Pro', ms);
-    // 340 has gone; 900 is clamped to the maximum and outvoted.
-    expect(delays).toEqual({ 'AirPods Pro': { measured: [352, MAX_DELAY, 361, 10, 348] } });
+  it('takes the median of what an older version measured, to the slider step', () => {
+    const delays = parseDelays('{"AirPods Pro":{"measured":[352,800,361,10,348]}}');
     expect(delayFor(delays, 'AirPods Pro')).toBe(350);
   });
 
   it('keeps each device to itself', () => {
-    const delays = recordDelay(recordDelay({}, 'AirPods Pro', 350), 'MacBook Pro Speakers', 75);
-    expect(delayFor(delays, 'AirPods Pro')).toBe(350);
-    expect(delayFor(delays, 'MacBook Pro Speakers')).toBe(75);
+    const delays = setDelay(setDelay({}, 'AirPods Pro', 240), 'MacBook Pro Speakers', 60);
+    expect(delayFor(delays, 'AirPods Pro')).toBe(240);
+    expect(delayFor(delays, 'MacBook Pro Speakers')).toBe(60);
   });
 
-  it('lets the slider replace what was measured', () => {
-    const delays = setDelay(recordDelay(recordDelay({}, 'X', 300), 'X', 320), 'X', 120);
-    expect(delays).toEqual({ X: { set: 120, measured: [] } });
-    expect(delayFor(delays, 'X')).toBe(120);
-  });
-
-  it('drops a guess the moment something is measured, rather than averaging it in', () => {
-    const delays = recordDelay(setDelay({}, 'AirPods Pro', 60), 'AirPods Pro', 410);
-    expect(delayFor(delays, 'AirPods Pro')).toBe(410);
+  it('lets the slider replace what an older version measured', () => {
+    const delays = setDelay(parseDelays('{"X":{"measured":[300,320]}}'), 'X', 240);
+    expect(delays).toEqual({ X: { set: 240, measured: [] } });
+    expect(delayFor(delays, 'X')).toBe(240);
   });
 
   it('survives a store somebody broke', () => {

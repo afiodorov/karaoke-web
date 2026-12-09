@@ -128,7 +128,8 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   a track swap is in flight (the element reads 0 until seeked).
 - **↑ ↓ are the vocals in 5% steps; Shift+↑ ↓ the music.** M goes off → 30%
   → 100% → off, and any in-between level counts as the 30% stop, so M from
-  10% goes to 100%. A song without an instrumental keeps ↑ ↓ on the music.
+  10% goes to 100%. The same on every song: one without an instrumental
+  answers ↑ ↓ with a toast, never by moving the music instead.
 - **The rating is relative.** Points earned over points on offer *so far*, so a
   flawless half-song is not "Tone Deaf". At the end it equals the absolute
   rating, and a test pins that.

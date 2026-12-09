@@ -2347,17 +2347,17 @@ async function showLeak(): Promise<void> {
 
 /**
  * ↑ and ↓ while singing: the vocals in 5% steps, through the mixer. M still
- * jumps between the three stops. A song with no instrumental has no vocals to
- * move, so there the arrows keep their old job and move the music; a song on
- * the plain <audio> element (a phone, or a mixer that failed) can only swap
- * whole files, so there they say so.
+ * jumps between the three stops. The same keys on every song, deliberately:
+ * a song with no instrumental has no vocals to move, and a song on the plain
+ * <audio> element (a phone, or a mixer that failed) can only swap whole
+ * files, so there the arrows say so rather than quietly doing something else.
  */
 function nudgeVocals(step: number): void {
   const current = game;
   const song = currentSong;
   if (!current || !song) return;
   if (!song.instrumental) {
-    nudgeVolume(step * 2);
+    current.toast('no instrumental for this song — Shift+↑ ↓ is the music');
     return;
   }
   if (!mix) {

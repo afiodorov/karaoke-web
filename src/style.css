@@ -334,6 +334,9 @@ button:hover { filter: brightness(1.15); }
 .result-best { color: var(--muted); font-size: 14px; margin: 0 0 20px; }
 .result-best.new-best { color: var(--accent); font-weight: 600; }
 .result-best[hidden] { display: none; }
+.delay-measure { display: flex; gap: 12px; align-items: center; margin: -4px 0 14px; }
+.delay-measure button { flex: none; font-size: 13px; padding: 6px 12px; }
+.delay-measure small { color: var(--muted); font-size: 12px; }
 .result-take { margin: 0 0 20px; }
 .result-take[hidden] { display: none; }
 .result-take .row { justify-content: center; flex-wrap: wrap; gap: 8px; }

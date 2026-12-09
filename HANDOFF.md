@@ -141,10 +141,20 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   on a person singing "Happy New Year": steady songs put a syllable every
   0.3 s, and onsets *and* pitch classes matched one syllable off nearly as
   well as in time, so it shifted the take a syllable early. A delay set by
-  ear (240 ms on AirPods) gave a download that was right. If this comes
-  back, it should be a deliberate calibration — clapping along to clicks a
-  second apart, where nothing repeats inside the range searched — not a
-  guess from a song.
+  ear (240 ms on AirPods) gave a download that was right.
+- **"Measure it" plays clicks and listens for them** (`src/clicks.ts`,
+  `measureDelay` in main.ts). Seven 15 ms noise bursts, uneven and ≥ 0.9 s
+  apart (longer than the 0.8 s searched, so one is never taken for the
+  next), played through a 'playback' AudioContext like the mixer's and
+  recorded by a `Mic` into a `Take` with no delay — the song's own path. The
+  echo canceller is off for it, or it would cancel the clicks. All but one
+  must be heard at 20 dB over the room and agree within 20 ms. Headphones:
+  hold one against the microphone. Tested on this box through PulseAudio —
+  Chrome hides monitor sources, so a `module-remap-source` of the null
+  sink's monitor is the mic: clicks came back identically within each run,
+  and an added 200 ms `module-loopback` measured ~200 ms more. The null
+  sink's own delay changes between runs (104 / 148 ms); real hardware's
+  does not.
 - **↑ ↓ are the vocals in 5% steps; Shift+↑ ↓ the music.** M goes off → 30%
   → 100% → off, and any in-between level counts as the 30% stop, so M from
   10% goes to 100%. The same on every song: one without an instrumental

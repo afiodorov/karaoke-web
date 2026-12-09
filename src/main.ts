@@ -3,6 +3,7 @@ import { parseChart } from './parser';
 import { Mic } from './mic';
 import { MixPlayer } from './mix';
 import { Take, mixWav, voiceWav } from './take';
+import { TEST_LENGTH, clickTrack, findClicks } from './clicks';
 import {
   DEFAULT_DELAY, DELAYS_KEY, MAX_DELAY, PITCH_LAG_SAMPLES,
   delayFor, outputName, parseDelays, setDelay,
@@ -2585,6 +2586,70 @@ let resumeAfterSettings = false;
 
 /** Open Settings, pausing the song first — nobody wants the chorus running
  *  while they hunt for the right microphone. */
+/**
+ * Play the click test and listen for it, through the same path a song takes:
+ * a 'playback' AudioContext like the mixer's, the singer's own microphone in
+ * a `Mic`, and a `Take` placing what it hears on the test's timeline with no
+ * delay of its own. Whatever the clicks come back late by is the delay a
+ * song's take needs; the scorer wants the pitch detector's lag on top.
+ *
+ * The echo canceller is off for it: cancelling what the speakers play is its
+ * whole job, and the clicks are what the speakers play.
+ */
+async function measureDelay(): Promise<
+  { ok: true; ms: number; heardMs: number } | { ok: false; message: string }
+> {
+  let mic: Mic;
+  try {
+    mic = await new Mic().start({ deviceId: settings.deviceId, echoCancellation: false, monitor: 0 });
+  } catch (error) {
+    return { ok: false, message: `the microphone would not open (${error instanceof Error ? error.name : error})` };
+  }
+  const ctx = new AudioContext({ latencyHint: 'playback' });
+  try {
+    const track = clickTrack(ctx.sampleRate);
+    const buffer = ctx.createBuffer(1, track.length, ctx.sampleRate);
+    buffer.copyToChannel(track, 0);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    await ctx.resume();
+    const origin = ctx.currentTime + 0.3;
+    const recording = new Take(
+      () => ({ time: ctx.currentTime - origin, playing: ctx.currentTime >= origin }),
+      () => 0,
+    );
+    mic.record((pcm, at) => recording.push(0, pcm, at, mic.contextTime, mic.sampleRate));
+    source.start(origin);
+    await new Promise((done) => setTimeout(done, (TEST_LENGTH + 0.5) * 1000));
+    mic.record(null);
+    const voice = recording.voice(0);
+    if (!voice) return { ok: false, message: 'nothing came through the microphone' };
+    const result = findClicks(voice.samples, voice.rate);
+    // For whoever is debugging a measurement that will not settle.
+    console.debug('click test', result);
+    if (!result.ok) {
+      if (result.why === 'quiet') {
+        return {
+          ok: false,
+          message: `heard ${result.heard} of 7 clicks — turn the volume up, or hold the headphone right against the microphone`,
+        };
+      }
+      const ms = result.lags.map((lag) => Math.round(lag * 1000));
+      return {
+        ok: false,
+        message: `the clicks came back at different times (${Math.min(...ms)}–${Math.max(...ms)} ms) — try again, somewhere quieter`,
+      };
+    }
+    const heardMs = Math.round(result.delay * 1000);
+    const pitchMs = (PITCH_LAG_SAMPLES / mic.sampleRate) * 1000;
+    return { ok: true, heardMs, ms: Math.round((heardMs + pitchMs) / 5) * 5 };
+  } finally {
+    mic.stop();
+    void ctx.close();
+  }
+}
+
 /** The slider, and which device its number is for. */
 function showDelay(): void {
   element<HTMLInputElement>('delay').value = String(settings.micDelay);
@@ -2784,6 +2849,28 @@ function bindSettings(): void {
   difficulty.addEventListener('change', () => {
     settings.difficulty = Number(difficulty.value) as Difficulty;
     saveSettings();
+  });
+  const measure = element<HTMLButtonElement>('delay-measure');
+  const measureState = element('delay-measure-state');
+  measure.addEventListener('click', () => {
+    measure.disabled = true;
+    measureState.textContent = 'Listening for the clicks — keep quiet…';
+    void (async () => {
+      await refreshOutput();
+      const result = await measureDelay();
+      measure.disabled = false;
+      if (!result.ok) {
+        measureState.textContent = `Not measured: ${result.message}.`;
+        return;
+      }
+      settings.micDelay = Math.min(MAX_DELAY, result.ms);
+      delays = setDelay(delays, outputDevice, settings.micDelay);
+      saveDelays();
+      saveSettings();
+      showDelay();
+      measureState.textContent = `The clicks came back ${result.heardMs} ms late; with the pitch `
+        + `detector's own lag that is ${settings.micDelay} ms, saved for ${outputDevice}.`;
+    })();
   });
   delay.addEventListener('input', () => {
     settings.micDelay = Number(delay.value);

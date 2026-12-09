@@ -46,8 +46,9 @@ export class Take {
 
   constructor(
     private readonly clock: () => SongClock,
-    /** Seconds from the singer hearing a note to the microphone hearing it. */
-    private readonly delay: () => number,
+    /** Seconds from the singer hearing a note to the microphone hearing it,
+     *  for a microphone at this sample rate. */
+    private readonly delay: (rate: number) => number,
   ) {}
 
   /**
@@ -61,7 +62,7 @@ export class Take {
       voice.anchor = null;
       return;
     }
-    const estimate = clock.time - (now - at) - this.delay() - at;
+    const estimate = clock.time - (now - at) - this.delay(rate) - at;
     if (voice.anchor === null || Math.abs(estimate - voice.anchor) > REANCHOR) {
       voice.anchor = estimate;
     }

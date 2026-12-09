@@ -138,6 +138,19 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   are ignored; and halves are split by recorded frames, not by the clock.
   Songs without an instrumental are left as recorded — against the full mix
   the drums win and the answer is wrong.
+- **The mic delay is learned, per output device** (`src/calibration.ts`).
+  Each lined-up take gives "delay in use + measured lag" for the device the
+  song played on (Chrome's "Default - AirPods Pro" label); the next song on
+  that device uses the median of the last five. A value nobody measured (the
+  old slider value, or the slider just dragged) is used only until the first
+  measurement and never averaged in. The take is placed by the mic delay
+  *less* `PITCH_LAG_SAMPLES` (3584, ~75 ms at 48 kHz): the scorer sees a
+  note's pitch that late, because the worklet's volume gate reads the oldest
+  quarter of its window — measured by running the worklet on a tone, 67–74
+  ms. Without that, the learned delay would be 75 ms short for scoring.
+  Checked end to end with the original vocals as a fake microphone, 300 ms
+  late: the first song measured 340 ms and set 400 ms, the second came out
+  "already in time".
 - **↑ ↓ are the vocals in 5% steps; Shift+↑ ↓ the music.** M goes off → 30%
   → 100% → off, and any in-between level counts as the 30% stop, so M from
   10% goes to 100%. The same on every song: one without an instrumental

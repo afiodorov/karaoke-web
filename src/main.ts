@@ -3,6 +3,11 @@ import { parseChart } from './parser';
 import { Mic } from './mic';
 import { MixPlayer } from './mix';
 import { Take, measureLag, mixWav, shiftEarlier, voiceWav } from './take';
+import {
+  DEFAULT_DELAY, DELAYS_KEY, MAX_DELAY, PITCH_LAG_SAMPLES,
+  delayFor, outputName, parseDelays, recordDelay, setDelay,
+} from './calibration';
+import type { Delays } from './calibration';
 import { bindLibrary } from './library';
 import { isPhone, isTouch } from './device';
 import { Game, noteName, playerColour } from './game';
@@ -192,6 +197,73 @@ function micTrouble(problem: string): { short: string; advice: string } {
       advice: `The microphone could not be opened (${problem}). ${isTouch ? 'Open Settings' : 'Press S'} to pick another.`,
     };
   }
+}
+
+/* ------------------------- the delay, per device ------------------------ */
+
+/** Measured delays, per output device: see calibration.ts. */
+let delays: Delays = parseDelays(localStorage.getItem(DELAYS_KEY));
+
+function saveDelays(): void {
+  try {
+    localStorage.setItem(DELAYS_KEY, JSON.stringify(delays));
+  } catch { /* private mode: measured again next time */ }
+}
+
+/** What sound is playing on now, as far as the browser will say. */
+let outputDevice = outputName([]);
+
+/** The device the current or last song played on: its take is measured
+ *  for that one, even if the headphones came out on the score screen. */
+let songOutput = outputDevice;
+
+async function refreshOutput(): Promise<void> {
+  try {
+    outputDevice = outputName(await navigator.mediaDevices.enumerateDevices());
+  } catch { /* keep the last name */ }
+}
+
+/**
+ * Set the mic delay to the one measured for the output in use. A device
+ * never seen gets the default — except the very first, which inherits
+ * whatever the slider was at before there was any measuring, so a delay
+ * somebody set by hand is not thrown away. Returns a line worth showing when
+ * the delay moved, else null.
+ */
+async function useOutputDelay(): Promise<string | null> {
+  await refreshOutput();
+  if (Object.keys(delays).length === 0) {
+    delays = setDelay(delays, outputDevice, settings.micDelay);
+    saveDelays();
+  }
+  const before = settings.micDelay;
+  settings.micDelay = delayFor(delays, outputDevice) ?? DEFAULT_DELAY;
+  if (settings.micDelay !== before) saveSettings();
+  return settings.micDelay !== before ? `mic delay ${settings.micDelay} ms for ${outputDevice}` : null;
+}
+
+/**
+ * Learn from a take that could be lined up: the delay that would have put it
+ * in time is the one in use plus how late it came in. Two singers on one set
+ * of speakers share one delay, so the middle of their two.
+ */
+function learnDelay(found: (number | null)[]): string | null {
+  const measured = found.filter((lag): lag is number => lag != null).sort((a, b) => a - b);
+  if (measured.length === 0) return null;
+  const lag = measured.length === 1
+    ? measured[0] as number
+    : ((measured[0] as number) + (measured[measured.length - 1] as number)) / 2;
+  delays = recordDelay(delays, songOutput, settings.micDelay + lag * 1000);
+  saveDelays();
+  const next = delayFor(delays, songOutput) ?? DEFAULT_DELAY;
+  const moved = next !== settings.micDelay;
+  if (songOutput === outputDevice) {
+    settings.micDelay = next;
+    saveSettings();
+  }
+  return moved
+    ? `Mic delay for ${songOutput} is now ${next} ms, for scoring the next song.`
+    : `Mic delay for ${songOutput} (${next} ms) checks out.`;
 }
 
 /**
@@ -1439,7 +1511,9 @@ async function startSong(song: SongEntry): Promise<void> {
       // until it has been seeked, and that would be recorded over the top.
       playing: game !== null && switchingTrack === null && !track().paused,
     }),
-    () => settings.micDelay / 1000,
+    // Less the pitch detector's own lag, which the scorer's delay includes
+    // and a recording, placed by its samples, does not have.
+    (rate) => settings.micDelay / 1000 - PITCH_LAG_SAMPLES / rate,
   );
   hideNotice();
   currentSong = song;
@@ -1513,6 +1587,11 @@ async function startSong(song: SongEntry): Promise<void> {
     showMicState();
   }
 
+  // Which headphones or speakers this song is on, and so its delay. After
+  // the microphone, because the browser names devices only once it is allowed.
+  const delayNote = await useOutputDelay();
+  if (superseded()) return;
+
   showScreen('sing');                     // which hides the preparing line
   const loading = element('loading');
   loading.textContent = mixing ? 'loading both tracks…' : 'loading the track…';
@@ -1570,6 +1649,8 @@ async function startSong(song: SongEntry): Promise<void> {
   });
   game.start();
   void keepAwake();
+  songOutput = outputDevice;
+  if (delayNote) game.toast(delayNote);
   if (fellBack) game.toast(`30% vocals did not load (${fellBack}) — playing the plain track`);
   else if (vocals < 1 && song.instrumental) {
     game.toast(`${vocalsLabel(vocals).toLowerCase()} — ${isTouch ? 'the Vocals button' : 'M'} changes it`);
@@ -2016,7 +2097,9 @@ function describeLags(all: (number | null)[], recorded: number[], solo: boolean)
   if (recorded.every((player) => all[player] == null)) {
     return 'Left as recorded: could not tell how far off it was from the song.';
   }
-  return `Lined up with the song — ${said.join(' · ')}. Headphone delay, mostly; phrasing is left as sung.`;
+  const moved = recorded.some((player) => Math.abs(all[player] ?? 0) >= 0.02);
+  return `Lined up with the song — ${said.join(' · ')}.`
+    + (moved ? ' Headphone delay, mostly; phrasing is left as sung.' : '');
 }
 
 /** A button that shows it is busy, and says so if it fails. */
@@ -2065,7 +2148,9 @@ function showTake(song: SongEntry | null, singers: number): void {
   if (song.instrumental) {
     sync.textContent = 'Lining the recording up with the song…';
     void lagsFor(song, held).then((all) => {
-      if (take === held) sync.textContent = describeLags(all, recorded, solo);
+      if (take !== held) return;
+      const learned = learnDelay(all);
+      sync.textContent = describeLags(all, recorded, solo) + (learned ? ` ${learned}` : '');
     });
   }
 
@@ -2623,13 +2708,23 @@ let resumeAfterSettings = false;
 
 /** Open Settings, pausing the song first — nobody wants the chorus running
  *  while they hunt for the right microphone. */
+/** The slider, and which device its number is for. */
+function showDelay(): void {
+  element<HTMLInputElement>('delay').value = String(settings.micDelay);
+  element('delay-out').textContent = `${settings.micDelay} ms · ${outputDevice}`;
+}
+
 function openSettings(): void {
   stopPreview();
   if (game && !game.paused && element('sing').classList.contains('active')) {
     game.pause();
     resumeAfterSettings = true;
   }
-  void fillDevices().then(() => {
+  void fillDevices().then(async () => {
+    // Between songs, the delay follows whatever is plugged in now; during
+    // one it stays the song's, and the slider says which device that is.
+    if (!game) await useOutputDelay();
+    showDelay();
     element<HTMLDialogElement>('settings').showModal();
     showEchoState();
     showMonitorState();
@@ -2743,8 +2838,8 @@ function bindSettings(): void {
   singerNameInput.value = settings.singerName;
   secondNameInput.value = settings.secondSingerName;
   difficulty.value = String(settings.difficulty);
-  delay.value = String(settings.micDelay);
-  element('delay-out').textContent = `${settings.micDelay} ms`;
+  delay.max = String(MAX_DELAY);
+  showDelay();
   threshold.value = String(settings.threshold);
   element('threshold-out').textContent = settings.threshold.toFixed(2);
   aec.checked = settings.echoCancellation;
@@ -2815,7 +2910,9 @@ function bindSettings(): void {
   });
   delay.addEventListener('input', () => {
     settings.micDelay = Number(delay.value);
-    element('delay-out').textContent = `${settings.micDelay} ms`;
+    delays = setDelay(delays, outputDevice, settings.micDelay);
+    saveDelays();
+    showDelay();
     saveSettings();
   });
   const monitor = element<HTMLInputElement>('monitor');

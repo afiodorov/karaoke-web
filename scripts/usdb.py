@@ -24,6 +24,7 @@ import dataclasses
 import json
 import logging
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -36,6 +37,8 @@ from usdb_syncer import SongId, download_options, settings, usdb_scraper  # noqa
 from usdb_syncer.usdb_scraper import RequestMethod  # noqa: E402
 
 SEARCH_LIMIT = 50
+# The dash of "Artist - Title": at the start or after a space, before a space or the end.
+ARTIST_DASH = re.compile(r'(?:^|\s)-(?:\s|$)')
 
 
 class LoginError(Exception):
@@ -68,16 +71,23 @@ def _list(session, content_filter, order='views', start=0):
 def search(session, query='', language='', order='views', start=0):
     """A page of songs, as (rows, more): `more` when USDB has another page.
 
-    "Artist - Title" searches both fields at once; other text is tried as an
-    artist and as a title. `language` is USDB's own filter, a substring match,
+    "Artist - Title" searches both fields at once, and "Artist -" the artist
+    alone (the app trims the box, so the space after the dash is gone); a
+    dash needs a space before it, so a-ha is still plain text. USDB matches
+    the artist anywhere in the name, "LP" finding Alphaville and Pulp, so only
+    artists with it as whole words are kept, as in the song list. Other
+    text is tried as an artist and as a title. `language` is USDB's own filter, a substring match,
     so "Russian" also finds "Russian (romanized)". No text and no language
     is all of USDB, in `order`: views, rating or new.
     """
     query, language = ' '.join(query.split()), ' '.join(language.split())
     base = {'language': language} if language else {}
-    if ' - ' in query:
-        artist, title = (part.strip() for part in query.split(' - ', 1))
-        filters = [{**base, 'interpret': artist, 'title': title}]
+    split = ARTIST_DASH.search(query)
+    artist = query[:split.start()].strip() if split else ''
+    if split:
+        title = query[split.end():].strip()
+        filters = [{**base, **({'interpret': artist} if artist else {}),
+                    **({'title': title} if title else {})}]
     elif query:
         filters = [{**base, 'interpret': query}, {**base, 'title': query}]
     else:
@@ -91,6 +101,9 @@ def search(session, query='', language='', order='views', start=0):
     rank = {'rating': lambda s: (-s.rating, -s.views),
             'new': lambda s: -s.usdb_mtime}.get(order, lambda s: -s.views)
     rows = sorted(found.values(), key=rank)
+    if artist:
+        whole = re.compile(r'(?:^|[^\w])' + re.escape(artist.lower()) + r'(?!\w)')
+        rows = [s for s in rows if whole.search(s.artist.lower())]
     return [{
         'usdbId': int(s.song_id), 'artist': s.artist, 'title': s.title,
         'language': s.language, 'year': s.year, 'edition': s.edition,

@@ -14,6 +14,7 @@ import { isPhone, isTouch } from './device';
 import { Game, noteName, playerColour } from './game';
 import { reach, singable, spanOf } from './range';
 import type { Reach, Span, Voice } from './range';
+import { matches } from './search';
 import { MANIFEST_VERSION } from './types';
 import type { Difficulty, Manifest, Playback, Settings, SongEntry, SongResult } from './types';
 
@@ -656,7 +657,7 @@ function wanted(song: SongEntry): boolean {
   const voice = chosenVoice();
   if (voice && !singable(spanOf(song), voice, voiceSlack, anyOctave)) return false;
   if (!searchTerm) return true;
-  return `${song.artist} ${song.title} ${song.language}`.toLowerCase().includes(searchTerm);
+  return matches(song, searchTerm);
 }
 
 function songCard(song: SongEntry, index: number): HTMLButtonElement {

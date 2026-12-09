@@ -339,6 +339,7 @@ button:hover { filter: brightness(1.15); }
 .result-take .row { justify-content: center; flex-wrap: wrap; gap: 8px; }
 .result-take button { font-size: 13px; padding: 8px 14px; }
 .result-take-why { color: var(--muted); font-size: 12px; margin: 8px 0 0; opacity: 0.8; }
+.result-take-why[hidden] { display: none; }
 #next-up[hidden] { display: none; }
 .breakdown[hidden] { display: none; }
 

@@ -126,6 +126,18 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   estimate jitters by milliseconds and clicks between chunks. A rewind sings
   over the line again, a pause records nothing, and nothing is recorded while
   a track swap is in flight (the element reads 0 until seeked).
+- **Downloads are lined up with the original singer, not trusted to the mic
+  delay.** Over AirPods a take came in 290 ms late with the mic delay at
+  60 ms: the singer sings to what they hear. `measureLag` compares where
+  syllables start in the take and in the original vocals (recording minus
+  instrumental, decoded at 8 kHz) and the take is shifted by that one number.
+  Trusted only at ≥ 6 MADs *and* when both halves of what was sung agree to
+  40 ms; noise takes score 3–5 and their halves disagree. Two traps found the
+  hard way: the jump from a take's digital silence to a live mic (a skip, a
+  resume) is the biggest onset in the file, so the first 30 ms after silence
+  are ignored; and halves are split by recorded frames, not by the clock.
+  Songs without an instrumental are left as recorded — against the full mix
+  the drums win and the answer is wrong.
 - **↑ ↓ are the vocals in 5% steps; Shift+↑ ↓ the music.** M goes off → 30%
   → 100% → off, and any in-between level counts as the 30% stop, so M from
   10% goes to 100%. The same on every song: one without an instrumental

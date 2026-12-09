@@ -2,7 +2,7 @@ import './style.css';
 import { parseChart } from './parser';
 import { Mic } from './mic';
 import { MixPlayer } from './mix';
-import { Take, mixWav, voiceWav } from './take';
+import { Take, measureLag, mixWav, shiftEarlier, voiceWav } from './take';
 import { bindLibrary } from './library';
 import { isPhone, isTouch } from './device';
 import { Game, noteName, playerColour } from './game';
@@ -1941,6 +1941,84 @@ async function decodeMusic(song: SongEntry): Promise<{ channels: Float32Array[];
   return { channels, rate };
 }
 
+/** Rate the original singer is decoded at to line a take up: onsets in 10 ms
+ *  frames need nothing finer, and it keeps a phone's memory out of it. */
+const ALIGN_RATE = 8_000;
+
+/**
+ * The original singer alone: the recording less its instrumental, which line
+ * up to the sample (see mix.ts). Only for songs that have an instrumental —
+ * against the full mix the drums win and the answer is wrong.
+ */
+async function originalVocals(song: SongEntry): Promise<Float32Array | null> {
+  if (!song.instrumental) return null;
+  const decode = async (file: string): Promise<Float32Array> => {
+    const response = await fetch(songUrl(song, file));
+    if (!response.ok) throw new Error(`the track returned ${response.status}`);
+    const buffer = await new OfflineAudioContext(1, 1, ALIGN_RATE).decodeAudioData(await response.arrayBuffer());
+    const mono = new Float32Array(buffer.length);
+    for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+      const data = buffer.getChannelData(channel);
+      for (let i = 0; i < mono.length; i += 1) mono[i] = (mono[i] as number) + (data[i] as number) / buffer.numberOfChannels;
+    }
+    return mono;
+  };
+  const [recording, instrumental] = await Promise.all([decode(song.audio), decode(song.instrumental)]);
+  const length = Math.min(recording.length, instrumental.length);
+  const vocals = new Float32Array(length);
+  for (let i = 0; i < length; i += 1) vocals[i] = (recording[i] as number) - (instrumental[i] as number);
+  return vocals;
+}
+
+/**
+ * How late each singer's take came in, in seconds, null where it could not
+ * be told. Mostly the headphones: the singer sings to what they hear, and
+ * AirPods play it ~0.3 s after the game does — far past the mic delay in
+ * Settings. Measured once per take and shared by every download.
+ */
+const lags = new WeakMap<Take, Promise<(number | null)[]>>();
+
+function lagsFor(song: SongEntry, held: Take): Promise<(number | null)[]> {
+  let found = lags.get(held);
+  if (!found) {
+    found = originalVocals(song).then((reference) => held.singers.reduce<(number | null)[]>((all, player) => {
+      const voice = held.voice(player);
+      all[player] = reference && voice ? measureLag(voice.samples, voice.rate, reference, ALIGN_RATE) : null;
+      return all;
+    }, [])).catch(() => []);
+    lags.set(held, found);
+  }
+  return found;
+}
+
+/** One singer's take, moved into time with the song. A singer who could not
+ *  be measured takes the other's figure: same headphones, same delay. */
+async function alignedVoice(
+  song: SongEntry, held: Take, player: number,
+): Promise<{ samples: Float32Array; rate: number } | null> {
+  const voice = held.voice(player);
+  if (!voice) return null;
+  const all = await lagsFor(song, held);
+  const lag = all[player] ?? all.find((other) => other != null) ?? 0;
+  return { samples: shiftEarlier(voice.samples, voice.rate, lag), rate: voice.rate };
+}
+
+/** What the lining-up did, under the buttons. */
+function describeLags(all: (number | null)[], recorded: number[], solo: boolean): string {
+  const said = recorded.map((player) => {
+    const lag = all[player];
+    const who = solo ? 'your voice' : singerName(player);
+    if (lag == null) return `${who}: left as recorded (could not tell how far off)`;
+    if (Math.abs(lag) < 0.02) return `${who}: already in time`;
+    const ms = Math.round(Math.abs(lag) * 1000);
+    return `${who}: came in ${ms} ms ${lag > 0 ? 'late' : 'early'}, moved into time`;
+  });
+  if (recorded.every((player) => all[player] == null)) {
+    return 'Left as recorded: could not tell how far off it was from the song.';
+  }
+  return `Lined up with the song — ${said.join(' · ')}. Headphone delay, mostly; phrasing is left as sung.`;
+}
+
 /** A button that shows it is busy, and says so if it fails. */
 function takeButton(label: string, make: () => Promise<Blob | null>, name: () => string): HTMLButtonElement {
   const button = document.createElement('button');
@@ -1980,12 +2058,23 @@ function showTake(song: SongEntry | null, singers: number): void {
   const title = `${song.artist} - ${song.title}`;
   const solo = singers === 1;
 
+  // Measured as soon as the card is up, so it is ready by the first click
+  // and the line can say what it found.
+  const sync = element('result-take-sync');
+  sync.hidden = !song.instrumental;
+  if (song.instrumental) {
+    sync.textContent = 'Lining the recording up with the song…';
+    void lagsFor(song, held).then((all) => {
+      if (take === held) sync.textContent = describeLags(all, recorded, solo);
+    });
+  }
+
   for (const player of recorded) {
     const who = solo ? 'my voice' : `${singerName(player)}'s voice`;
     buttons.append(takeButton(
       `Download ${who}`,
       async () => {
-        const voice = held.voice(player);
+        const voice = await alignedVoice(song, held, player);
         return voice ? voiceWav(voice.samples, voice.rate) : null;
       },
       () => fileName(title, solo ? 'voice' : `${singerName(player)} voice`),
@@ -1996,7 +2085,8 @@ function showTake(song: SongEntry | null, singers: number): void {
     `Download ${recorded.length > 1 ? 'voices' : 'voice'} + ${music}`,
     async () => {
       const { channels, rate } = await decodeMusic(song);
-      const voices = recorded.flatMap((player) => held.voice(player) ?? []);
+      const voices = (await Promise.all(recorded.map((player) => alignedVoice(song, held, player))))
+        .flatMap((voice) => voice ?? []);
       return mixWav(channels, rate, voices);
     },
     () => fileName(title, recorded.length > 1 ? 'voices + music' : 'voice + music'),

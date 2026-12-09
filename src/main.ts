@@ -1838,6 +1838,14 @@ function stopSong(): void {
   video.pause();
   video.removeAttribute('src');
   video.load();
+
+  // Nothing of this song may be on screen while the next one loads. The game
+  // stops drawing but never wipes its last frame — staff, lyrics, score, the
+  // paused panel — and an <img> given a new src keeps showing the old picture
+  // until the new one has arrived, which over a slow link is the whole wait.
+  const stage = element<HTMLCanvasElement>('stage');
+  stage.getContext('2d')?.clearRect(0, 0, stage.width, stage.height);
+  element<HTMLImageElement>('backdrop-image').removeAttribute('src');
 }
 
 const number = (value: number): string => value.toLocaleString('en-US');

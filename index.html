@@ -81,7 +81,7 @@
     <button id="sing-vocals" class="ghost vocals-toggle" aria-pressed="false"
       title="Take the vocals out, or put them back (M)" hidden><span class="no-vocals-icon" aria-hidden="true"></span><span class="label">No vocals</span></button>
     <span id="now-playing"></span>
-    <span class="hints">&larr; &rarr; skip &middot; &uarr; &darr; volume &middot; M vocals &middot; Space pause &middot; ? keys &middot; Backspace finish</span>
+    <span class="hints">&larr; &rarr; skip &middot; &uarr; &darr; vocals &middot; Shift+&uarr; &darr; music &middot; M vocals &middot; Space pause &middot; ? keys &middot; Backspace finish</span>
     <span id="mic-state" class="mic-state"></span>
   </div>
   <!-- Touch screens: what the keys do, as buttons. Shown by main.ts. -->
@@ -128,6 +128,10 @@
       </div>
     </div>
     <p id="result-best" class="result-best" hidden></p>
+    <div id="result-take" class="result-take" hidden>
+      <div id="result-take-buttons" class="row"></div>
+      <p class="result-take-why">Kept in this browser only, and gone once the next song starts.</p>
+    </div>
     <div class="row">
       <button id="next-up" class="primary" hidden></button>
       <button id="again" class="ghost">Sing again</button>

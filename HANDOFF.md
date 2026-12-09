@@ -14,6 +14,7 @@ songs.
 | `src/mic.ts` | getUserMedia + AudioWorklet plumbing |
 | `src/mix.ts` | plays the recording and its instrumental sample-locked through Web Audio, so the vocals step 100% / 30% / off instantly. Every song with an instrumental is sung on it; `<audio>` is the fallback. Implements `Playback` |
 | `src/pitch-processor.ts` | CAMDF pitch detection, runs in the worklet |
+| `src/take.ts` | the take: each microphone placed on the song's timeline, and the WAVs the result screen offers (voice alone, voice + instrumental). Memory only, dropped when the next song starts |
 | `src/main.ts` | screens, settings, key bindings, song startup, the song list and its previews |
 | `scripts/scan_songs.py` | library → `public/songs.json` (generated; gitignored) |
 | `scripts/check_timing.py` | finds mistimed charts across the whole library |
@@ -117,6 +118,17 @@ that deletes audio for cover-art MP3s — do not run it. Only ever write to the
   `make_instrumentals.py` exclude it. And M holds the game's clock
   (`Game.holdClock`) while the new file loads: the element reads 0 until it
   has been seeked, and scored against that would be a jump to the top.
+- **The take is placed by song time, with one anchor per stretch of playback.**
+  The worklet posts raw input in 4096-sample chunks stamped with its own
+  context time; `Take.push` turns that into song time (less `micDelay`, the
+  scorer's number) and keeps the offset fixed until a chunk's estimate is
+  more than `REANCHOR` (0.1 s) out — a seek. Placing each chunk by its own
+  estimate jitters by milliseconds and clicks between chunks. A rewind sings
+  over the line again, a pause records nothing, and nothing is recorded while
+  a track swap is in flight (the element reads 0 until seeked).
+- **↑ ↓ are the vocals in 5% steps; Shift+↑ ↓ the music.** M goes off → 30%
+  → 100% → off, and any in-between level counts as the 30% stop, so M from
+  10% goes to 100%. A song without an instrumental keeps ↑ ↓ on the music.
 - **The rating is relative.** Points earned over points on offer *so far*, so a
   flawless half-song is not "Tone Deaf". At the end it equals the absolute
   rating, and a test pins that.

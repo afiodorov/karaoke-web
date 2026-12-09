@@ -1,7 +1,7 @@
 // Microphone capture and pitch detection on the main thread.
 
 import workletUrl from './pitch-processor.ts?worker&url';
-import type { PitchMessage, PitchSource } from './types';
+import type { PcmMessage, PitchMessage, PitchSource } from './types';
 
 export interface MicOptions {
   deviceId?: string;
@@ -22,6 +22,10 @@ export class Mic implements PitchSource {
   private lastValidAt = 0;
 
   volume = 0;
+
+  /** Raw input, while `record` is on: the samples, and the microphone
+   *  context's time of the first one. */
+  private pcmListener: ((pcm: Float32Array, at: number) => void) | null = null;
 
   static async devices(): Promise<MediaDeviceInfo[]> {
     const all = await navigator.mediaDevices.enumerateDevices();
@@ -116,8 +120,12 @@ export class Mic implements PitchSource {
     const source = this.context.createMediaStreamSource(this.stream);
     this.node = new AudioWorkletNode(this.context, 'pitch-processor', { numberOfOutputs: 1 });
     this.node.port.postMessage({ threshold });
-    this.node.port.onmessage = (event: MessageEvent<PitchMessage>) => {
+    this.node.port.onmessage = (event: MessageEvent<PitchMessage | PcmMessage>) => {
       const message = event.data;
+      if ('pcm' in message) {
+        this.pcmListener?.(message.pcm, message.at);
+        return;
+      }
       this.volume = message.volume;
       if (message.valid) {
         this.tone = message.tone;
@@ -139,6 +147,21 @@ export class Mic implements PitchSource {
     this.monitorGain = this.context.createGain();
     this.monitorGain.gain.value = monitor;
     source.connect(this.monitorGain).connect(this.context.destination);
+  }
+
+  /** Hand every sample this microphone hears to `listener`, or stop. */
+  record(listener: ((pcm: Float32Array, at: number) => void) | null): void {
+    this.pcmListener = listener;
+    this.node?.port.postMessage({ record: listener !== null });
+  }
+
+  /** The microphone context's clock, in seconds; 0 once stopped. */
+  get contextTime(): number {
+    return this.context?.currentTime ?? 0;
+  }
+
+  get sampleRate(): number {
+    return this.context?.sampleRate ?? 48_000;
   }
 
   setThreshold(threshold: number): void {
@@ -177,6 +200,7 @@ export class Mic implements PitchSource {
   }
 
   stop(): void {
+    this.pcmListener = null;
     this.monitorGain = null;
     this.stream?.getTracks().forEach((track) => track.stop());
     void this.context?.close();

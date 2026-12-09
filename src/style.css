@@ -334,6 +334,11 @@ button:hover { filter: brightness(1.15); }
 .result-best { color: var(--muted); font-size: 14px; margin: 0 0 20px; }
 .result-best.new-best { color: var(--accent); font-weight: 600; }
 .result-best[hidden] { display: none; }
+.result-take { margin: 0 0 20px; }
+.result-take[hidden] { display: none; }
+.result-take .row { justify-content: center; flex-wrap: wrap; gap: 8px; }
+.result-take button { font-size: 13px; padding: 8px 14px; }
+.result-take-why { color: var(--muted); font-size: 12px; margin: 8px 0 0; opacity: 0.8; }
 #next-up[hidden] { display: none; }
 .breakdown[hidden] { display: none; }
 

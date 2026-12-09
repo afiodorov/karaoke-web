@@ -2,6 +2,7 @@ import './style.css';
 import { parseChart } from './parser';
 import { Mic } from './mic';
 import { MixPlayer } from './mix';
+import { Take, mixWav, voiceWav } from './take';
 import { bindLibrary } from './library';
 import { isPhone, isTouch } from './device';
 import { Game, noteName, playerColour } from './game';
@@ -191,6 +192,21 @@ function micTrouble(problem: string): { short: string; advice: string } {
       advice: `The microphone could not be opened (${problem}). ${isTouch ? 'Open Settings' : 'Press S'} to pick another.`,
     };
   }
+}
+
+/**
+ * What the microphones heard in the song being sung, or just sung: the result
+ * screen offers it for download. Replaced when the next song starts, and
+ * nowhere else — not saved, not uploaded.
+ */
+let take: Take | null = null;
+
+/** Send one singer's microphone into the take, from now on. */
+function recordMic(player: number, mic: Mic | null): void {
+  const into = take;
+  if (!into || !mic) return;
+  into.reanchor(player);
+  mic.record((pcm, at) => into.push(player, pcm, at, mic.contextTime, mic.sampleRate));
 }
 
 function stopMics(): void {
@@ -943,8 +959,8 @@ async function startPreview(song: SongEntry, from?: number): Promise<void> {
   showPreviewBar(song);
 
   const level = vocalsFor(song);
-  if (level === QUIET_VOCALS && song.instrumental) {
-    await startPreviewMix(song, token, from ?? previewStart(song), useVideo);
+  if (isPartial(level) && song.instrumental) {
+    await startPreviewMix(song, token, from ?? previewStart(song), useVideo, level);
     return;
   }
 
@@ -984,7 +1000,7 @@ async function startPreview(song: SongEntry, from?: number): Promise<void> {
  * will be sung. Only ever started by asking for 30% on this song.
  */
 async function startPreviewMix(
-  song: SongEntry, token: number, at: number, useVideo: boolean,
+  song: SongEntry, token: number, at: number, useVideo: boolean, level: number,
 ): Promise<void> {
   if (!song.instrumental) return;
   const audio = element<HTMLAudioElement>('preview-audio');
@@ -998,7 +1014,7 @@ async function startPreviewMix(
   try {
     loaded = await MixPlayer.load(songUrl(song, song.audio), songUrl(song, song.instrumental));
   } catch {
-    if (token === previewToken) showPreviewBar(song, 'the 30% mix would not load');
+    if (token === previewToken) showPreviewBar(song, 'the quieter-vocals mix would not load');
     return;
   }
   if (token !== previewToken) {
@@ -1007,7 +1023,7 @@ async function startPreviewMix(
   }
   previewMix = loaded;
   loaded.volume = 0;
-  loaded.setVocals(QUIET_VOCALS, true);
+  loaded.setVocals(level, true);
   loaded.currentTime = at;
   if (useVideo) video.currentTime = Math.max(0, at + song.videoGap);
   try {
@@ -1415,6 +1431,16 @@ async function startSong(song: SongEntry): Promise<void> {
   stopSong();
   stopPreview();        // before the microphone opens, or the preview is sung
   showPreparing(song, 'getting it ready…');
+  // The last song's take goes now: the result screen said it would.
+  take = settings.practice ? null : new Take(
+    () => ({
+      time: track().currentTime,
+      // Not while the game is not running, nor mid-swap: the element reads 0
+      // until it has been seeked, and that would be recorded over the top.
+      playing: game !== null && switchingTrack === null && !track().paused,
+    }),
+    () => settings.micDelay / 1000,
+  );
   hideNotice();
   currentSong = song;
 
@@ -1483,6 +1509,7 @@ async function startSong(song: SongEntry): Promise<void> {
       }
     }
     micAttempts = opened;
+    opened.forEach((attempt, player) => recordMic(player, attempt.mic));
     showMicState();
   }
 
@@ -1554,7 +1581,7 @@ function vocalsKeyText(): string {
   const next = mix ? nextLevel(vocals) : vocals === 0 ? 1 : 0;
   if (next === 1) return 'bring the vocals back';
   if (next === 0) return 'take the vocals out';
-  return `vocals down to ${Math.round(next * 100)}%`;
+  return `vocals to ${Math.round(next * 100)}%`;
 }
 
 /** The in-between level the mixer offers. */
@@ -1588,24 +1615,30 @@ function track(): Playback & { volume: number } {
   return mix ?? element<HTMLAudioElement>('audio');
 }
 
-/** The levels the button steps through, loudest first. */
-const VOCAL_LEVELS = [1, QUIET_VOCALS, 0];
-function vocalLevels(): number[] {
-  // A phone plays one file at a time (see startSong), so on or off.
-  return isPhone ? [1, 0] : VOCAL_LEVELS;
+/** How far ↑ and ↓ move the vocals. */
+const VOCAL_STEP = 0.05;
+
+/** Somewhere between off and the full recording: only the mixer plays it. */
+function isPartial(level: number): boolean {
+  return level > 0 && level < 1;
 }
 
+/**
+ * Where M goes from here: off → 30% → 100% → off. Anything the arrows left
+ * in between counts as the 30% stop, so M from 10% goes to 100%. A phone
+ * plays one file at a time (see startSong), so there it is on or off.
+ */
 function nextLevel(level: number): number {
-  const levels = vocalLevels();
-  const at = levels.indexOf(level);
-  return levels[(at + 1) % levels.length] ?? 1;
+  if (isPhone) return level === 0 ? 1 : 0;
+  if (level === 0) return QUIET_VOCALS;
+  return isPartial(level) ? 1 : 0;
 }
 
 /** How loud a song's vocals should be, before anyone presses M. */
 function vocalsFor(song: SongEntry): number {
   if (!song.instrumental) return 1;
   const chosen = vocalsChoice?.id === song.id ? vocalsChoice.level : null;
-  if (chosen !== null && vocalLevels().includes(chosen)) return chosen;
+  if (chosen !== null && !(isPhone && isPartial(chosen))) return chosen;
   return settings.preferInstrumental ? 0 : 1;
 }
 
@@ -1675,7 +1708,7 @@ async function togglePreviewVocals(): Promise<void> {
   const from = previewMix ? previewMix.currentTime : audio.currentTime;
   // Into or out of the mixer, or still loading: start the preview over from
   // where it was, on the right player, rather than race its own start-up.
-  if (before === QUIET_VOCALS || level === QUIET_VOCALS || audio.paused) {
+  if (isPartial(before) || isPartial(level) || audio.paused) {
     void startPreview(song, from);
     return;
   }
@@ -1692,7 +1725,7 @@ async function togglePreviewVocals(): Promise<void> {
 let switchingTrack: Game | null = null;
 
 /**
- * Step the vocals of the song being sung: 100%, 30%, off — or only on and
+ * Step the vocals of the song being sung: off, 30%, 100% — or only on and
  * off, for a song that fell back to the <audio> element.
  *
  * On the mixer it is two gains and takes effect at once. On the <audio>
@@ -1837,6 +1870,7 @@ function showResult(results: SongResult[], stoppedEarly = false): void {
   if (second) fillResultColumn(1, second, heard[1] !== false, problems[1] ?? null);
   showWinner(results, heard);
   showBest(currentSong, currentSong ? recordBest(currentSong, results, heard, stoppedEarly) : null);
+  showTake(currentSong, results.length);
   renderGrid();                       // the card's "best" badge may have moved
 
   // Whoever is next, if anybody is: the argument about whose turn it is was
@@ -1861,6 +1895,104 @@ function showResult(results: SongResult[], stoppedEarly = false): void {
   // The person holding the microphone is three metres from the laptop:
   // Enter has to do something.
   (next ? nextUp : toList).focus();
+}
+
+/* -------------------------------- the take ------------------------------ */
+
+/** A file name nothing will refuse: no slashes, colons or the like. */
+function fileName(...parts: string[]): string {
+  const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ').replace(':', '');
+  return `${[...parts, stamp].join(' - ').replace(/[\\/:*?"<>|]+/g, '_')}.wav`;
+}
+
+function save(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  // Long enough for the browser to have started writing it.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/**
+ * The music under the take: the instrumental when there is one, else the
+ * recording itself. Decoded at a lower rate on a phone, where a whole song
+ * at 44.1 kHz on top of the take is how a tab gets killed — taking the
+ * recording with it.
+ */
+async function decodeMusic(song: SongEntry): Promise<{ channels: Float32Array[]; rate: number }> {
+  const rate = isPhone ? 32_000 : 44_100;
+  const response = await fetch(songUrl(song, song.instrumental ?? song.audio));
+  if (!response.ok) throw new Error(`the track returned ${response.status}`);
+  const decoded = await new OfflineAudioContext(2, 1, rate).decodeAudioData(await response.arrayBuffer());
+  const channels = Array.from({ length: Math.min(2, decoded.numberOfChannels) },
+    (_, channel) => decoded.getChannelData(channel));
+  return { channels, rate };
+}
+
+/** A button that shows it is busy, and says so if it fails. */
+function takeButton(label: string, make: () => Promise<Blob | null>, name: () => string): HTMLButtonElement {
+  const button = document.createElement('button');
+  button.className = 'ghost';
+  button.textContent = label;
+  button.addEventListener('click', () => {
+    button.disabled = true;
+    button.textContent = 'Preparing…';
+    // A frame first, so "Preparing…" is drawn before the work holds the page.
+    setTimeout(() => {
+      make()
+        .then((blob) => {
+          if (blob) save(blob, name());
+          button.textContent = label;
+        })
+        .catch((error: unknown) => {
+          button.textContent = `${label} — failed: ${error instanceof Error ? error.message : String(error)}`;
+        })
+        .finally(() => { button.disabled = false; });
+    }, 30);
+  });
+  return button;
+}
+
+/**
+ * Offer what was sung for download: each voice alone, and all of them over
+ * the music. Only for singers the take actually heard.
+ */
+function showTake(song: SongEntry | null, singers: number): void {
+  const box = element('result-take');
+  const buttons = element('result-take-buttons');
+  buttons.replaceChildren();
+  const recorded = song && take ? take.singers.filter((player) => player < singers) : [];
+  box.hidden = !song || !take || recorded.length === 0;
+  if (!song || !take || recorded.length === 0) return;
+  const held = take;
+  const title = `${song.artist} - ${song.title}`;
+  const solo = singers === 1;
+
+  for (const player of recorded) {
+    const who = solo ? 'my voice' : `${singerName(player)}'s voice`;
+    buttons.append(takeButton(
+      `Download ${who}`,
+      async () => {
+        const voice = held.voice(player);
+        return voice ? voiceWav(voice.samples, voice.rate) : null;
+      },
+      () => fileName(title, solo ? 'voice' : `${singerName(player)} voice`),
+    ));
+  }
+  const music = song.instrumental ? 'music' : 'the original track';
+  buttons.append(takeButton(
+    `Download ${recorded.length > 1 ? 'voices' : 'voice'} + ${music}`,
+    async () => {
+      const { channels, rate } = await decodeMusic(song);
+      const voices = recorded.flatMap((player) => held.voice(player) ?? []);
+      return mixWav(channels, rate, voices);
+    },
+    () => fileName(title, recorded.length > 1 ? 'voices + music' : 'voice + music'),
+  ));
 }
 
 function fillResultColumn(
@@ -2018,6 +2150,7 @@ async function applySingerCount(): Promise<void> {
       return;
     }
     micAttempts.push(attempt);
+    recordMic(player, attempt.mic);
     game.addSinger(attempt.mic, singerName(player));
   }
   // Practice mode has its own message, and losing it to a list of microphones
@@ -2039,6 +2172,7 @@ async function applyMicDevice(player: number): Promise<void> {
   game.setMic(null, player);
   const opened = await openMic(player);
   micAttempts[player] = opened;
+  recordMic(player, opened.mic);
   game.setMic(opened.mic, player);
   showMicState();
   showEchoState();
@@ -2209,6 +2343,33 @@ async function showLeak(): Promise<void> {
     ? `Your microphone: ${only[0]}`
     : verdicts.map((verdict, player) => (verdict ? `${singerName(player)}: ${verdict}` : ''))
       .filter(Boolean).join(' ');
+}
+
+/**
+ * ↑ and ↓ while singing: the vocals in 5% steps, through the mixer. M still
+ * jumps between the three stops. A song with no instrumental has no vocals to
+ * move, so there the arrows keep their old job and move the music; a song on
+ * the plain <audio> element (a phone, or a mixer that failed) can only swap
+ * whole files, so there they say so.
+ */
+function nudgeVocals(step: number): void {
+  const current = game;
+  const song = currentSong;
+  if (!current || !song) return;
+  if (!song.instrumental) {
+    nudgeVolume(step * 2);
+    return;
+  }
+  if (!mix) {
+    current.toast('only on or off for this song — M switches it');
+    return;
+  }
+  const level = Math.min(1, Math.max(0, Math.round((vocals + step) / VOCAL_STEP) * VOCAL_STEP));
+  vocals = level;
+  vocalsChoice = { id: song.id, level };
+  showVocalsButton('sing-vocals', song, level);
+  mix.setVocals(level);
+  current.toast(level === 0 ? 'vocals off' : `vocals ${Math.round(level * 100)}%`);
 }
 
 /**
@@ -2826,14 +2987,12 @@ async function main(): Promise<void> {
       game.togglePause();          // again to put it away and carry on
       return;
     }
-    if (event.key === 'ArrowUp') {
+    // ↑ ↓ are the vocals now; Shift+↑ ↓ the music as a whole.
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
       event.preventDefault();
-      nudgeVolume(0.1);
-      return;
-    }
-    if (event.key === 'ArrowDown') {
-      event.preventDefault();
-      nudgeVolume(-0.1);
+      const up = event.key === 'ArrowUp' ? 1 : -1;
+      if (event.shiftKey) nudgeVolume(0.1 * up);
+      else nudgeVocals(VOCAL_STEP * up);
       return;
     }
 

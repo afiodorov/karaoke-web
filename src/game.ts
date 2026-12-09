@@ -819,8 +819,13 @@ export class Game {
       ['←', 'back to the line just sung'],
       ['→', 'skip ahead · the score, once the words are done'],
       ['< >', 'a minute back or forward'],
-      ['↑ ↓', 'turn the music down or up'],
-      ...(this.vocalsKey ? [['M', this.vocalsKey] as [string, string]] : []),
+      ...(this.vocalsKey
+        ? [
+          ['↑ ↓', 'vocals up or down 5%'],
+          ['Shift ↑ ↓', 'turn the music up or down'],
+          ['M', this.vocalsKey],
+        ] as [string, string][]
+        : [['↑ ↓', 'turn the music down or up'] as [string, string]]),
       ['S', 'settings — microphones and names'],
       ['F', 'full screen'],
       ['Backspace', 'finish and show the score (Esc too)'],

@@ -143,6 +143,13 @@ export interface Settings {
  * pitch at all, so there is no sentinel value to misread, and reading `tone`
  * without checking `valid` does not compile.
  */
+/** A chunk of raw microphone input, for the take: `at` is the microphone
+ *  context's time of its first sample. */
+export interface PcmMessage {
+  pcm: Float32Array;
+  at: number;
+}
+
 export type PitchMessage =
   | {
     valid: false;

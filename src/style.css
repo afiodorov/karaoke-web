@@ -273,6 +273,16 @@ button:hover { filter: brightness(1.15); }
    vocals are out, so which track is playing is readable from the sofa. */
 .vocals-toggle { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .vocals-toggle[hidden] { display: none; }
+#sing-vocals { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.vocals-pop {
+  position: absolute; z-index: 6; width: 260px;
+  display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 10px;
+  padding: 12px 16px; border-radius: 14px; font-size: 16px;
+  background: rgba(20, 23, 44, 0.95); border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.vocals-pop[hidden] { display: none; }
+.vocals-pop output { justify-self: end; font-weight: 600; }
+.vocals-pop input { grid-column: 1 / -1; width: 100%; min-height: 32px; }
 /* Both spans take the button's colour: the sing screen's header greys every
    span in it, which on the lit button was yellow on yellow. */
 .vocals-toggle .no-vocals-icon, .vocals-toggle .label { color: inherit; }

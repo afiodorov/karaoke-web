@@ -1915,7 +1915,8 @@ async function loadAndStart(song: SongEntry): Promise<void> {
   if (delayNote) game.toast(delayNote);
   if (fellBack) game.toast(`30% vocals did not load (${fellBack}) — playing the plain track`);
   else if (vocals < 1 && song.instrumental) {
-    game.toast(`${vocalsLabel(vocals).toLowerCase()} — ${isTouch ? 'the Vocals button' : 'M'} changes it`);
+    const how = !isTouch ? 'M' : mix ? 'tap or hold the Vocals button' : 'the Vocals button';
+    game.toast(`${vocalsLabel(vocals).toLowerCase()} — ${how} changes it`);
   }
 }
 
@@ -1938,6 +1939,80 @@ function setSongVocals(level: number): void {
   vocalsChoice = { id: song.id, level };
   mix.setVocals(level);
   showVocalsButton('sing-vocals', song, level);
+}
+
+/** How long a press on the vocals button is a hold, not a tap. */
+const HOLD_MS = 450;
+/** How long the held-open slider stays up once left alone. */
+const SLIDER_LINGER_MS = 4000;
+
+/**
+ * The vocals button while singing: a tap steps it, as M does; a hold, when
+ * the mixer plays the song, opens a slider under it for any level, so a level
+ * can be picked without pausing. The phone's single file has no in-between,
+ * so there a hold is just a tap.
+ */
+function bindVocalsButton(): void {
+  const button = element<HTMLButtonElement>('sing-vocals');
+  const pop = element('vocals-pop');
+  const input = element<HTMLInputElement>('vocals-pop-input');
+  const out = element('vocals-pop-out');
+  let holdTimer = 0;
+  let lingerTimer = 0;
+  let held = false;
+
+  const show = (): void => { out.textContent = vocals === 0 ? 'off' : `${Math.round(vocals * 100)}%`; };
+  const close = (): void => {
+    pop.hidden = true;
+    window.clearTimeout(lingerTimer);
+  };
+  const linger = (): void => {
+    window.clearTimeout(lingerTimer);
+    lingerTimer = window.setTimeout(close, SLIDER_LINGER_MS);
+  };
+  const open = (): void => {
+    const at = button.getBoundingClientRect();
+    const host = element('sing').getBoundingClientRect();
+    pop.style.left = `${Math.max(8, at.left - host.left)}px`;
+    pop.style.top = `${at.bottom - host.top + 8}px`;
+    input.value = String(Math.round(vocals * 100));
+    show();
+    pop.hidden = false;
+    linger();
+  };
+
+  button.addEventListener('pointerdown', () => {
+    held = false;
+    window.clearTimeout(holdTimer);
+    if (!mix) return;
+    holdTimer = window.setTimeout(() => {
+      held = true;
+      open();
+    }, HOLD_MS);
+  });
+  for (const end of ['pointerup', 'pointerleave', 'pointercancel'] as const) {
+    button.addEventListener(end, () => window.clearTimeout(holdTimer));
+  }
+  // A long press on iOS otherwise brings up the copy callout.
+  button.addEventListener('contextmenu', (event) => event.preventDefault());
+  button.addEventListener('click', (event) => {
+    (event.currentTarget as HTMLElement).blur();   // Space must keep pausing
+    if (held) {                                    // the end of a hold, not a tap
+      held = false;
+      return;
+    }
+    close();
+    void toggleVocals();
+  });
+  input.addEventListener('input', () => {
+    setSongVocals(Number(input.value) / 100);
+    show();
+    linger();
+  });
+  document.addEventListener('pointerdown', (event) => {
+    const target = event.target as Node;
+    if (!pop.hidden && !pop.contains(target) && !button.contains(target)) close();
+  });
 }
 
 /** What M will do next, for the key map. */
@@ -2846,6 +2921,7 @@ function syncTouchControls(): void {
   const paused = current !== null && current.paused && !dialogOpen
     && switchingTrack !== current;
   panel.hidden = !paused;
+  if (!current || !mix) element('vocals-pop').hidden = true;
   if (paused) {
     // The mixer can play any level, so a slider; the <audio> element (a
     // phone) one file or the other, so a button.
@@ -3404,10 +3480,7 @@ async function main(): Promise<void> {
     // Back to the card, so the arrows and Enter carry on from where they were.
     selectedCard?.focus({ preventScroll: true });
   });
-  element('sing-vocals').addEventListener('click', (event) => {
-    void toggleVocals();
-    (event.currentTarget as HTMLElement).blur();   // Space must keep pausing
-  });
+  bindVocalsButton();
 
   // In full screen the browser takes Esc for itself and leaves full screen,
   // so Esc on the score — "pick another song" — also threw the room out of

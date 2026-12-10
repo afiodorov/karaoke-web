@@ -90,6 +90,11 @@
     <span class="hints">&larr; &rarr; skip &middot; &uarr; &darr; vocals &middot; Shift+&uarr; &darr; music &middot; M vocals &middot; Space pause &middot; ? keys &middot; Backspace finish</span>
     <span id="mic-state" class="mic-state"></span>
   </div>
+  <!-- Hold the vocals button for this, while the mixer plays the song. -->
+  <div id="vocals-pop" class="vocals-pop" hidden>
+    <span>Vocals</span> <output id="vocals-pop-out"></output>
+    <input id="vocals-pop-input" type="range" min="0" max="100" step="5" aria-label="Vocals">
+  </div>
   <!-- Touch screens: what the keys do, as buttons. Shown by main.ts. -->
   <button id="skip" class="skip-btn primary" hidden></button>
   <div id="touch-pause" class="touch-pause" hidden>

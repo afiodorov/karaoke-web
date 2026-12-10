@@ -284,7 +284,8 @@ meant to be what you are about to sing, and the song starts that way. Moving to
 another song forgets it.
 
 While singing, **M** or the same button beside **Finish** changes the level at
-once, mid-line if need be.
+once, mid-line if need be. On a touch screen, holding that button opens a
+slider under it for any level, without pausing; a tap still steps it.
 
 The **Vocals** slider, in Settings, sets the level every song starts at,
 anywhere from off to 100%, wherever there is an instrumental: below 100% the

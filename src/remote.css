@@ -41,7 +41,10 @@ button.primary {
 .join p { margin: 0; }
 .join input { text-align: center; font-size: 28px; letter-spacing: 0.2em; text-transform: uppercase; }
 .error { color: #f87171; }
-.closed { padding-top: 15vh; text-align: center; font-size: 18px; color: var(--muted); }
+.tv-off {
+  margin: 6px 0 4px; padding: 10px 14px; border-radius: 12px; font-size: 14px;
+  border: 1px solid var(--accent); color: var(--accent); background: rgba(255, 209, 102, 0.08);
+}
 
 .name { display: block; color: var(--muted); font-size: 13px; margin: 6px 0 14px; }
 .name input { margin-top: 6px; }

@@ -22,7 +22,7 @@ const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const CODE = new RegExp(`^[${ALPHABET}]{6}$`);
 const NAME_KEY = 'sing.guest.name';
 const ME_KEY = 'sing.guest.me';
-const ROOM_CLOSED = 'This room has closed. Scan the code on the TV again.';
+const ROOM_CLOSED = 'That room has closed. Scan the code on the TV again, or type it here.';
 /** Enough rows to scroll through; past this, typing is quicker. */
 const MAX_ROWS = 400;
 
@@ -52,6 +52,8 @@ let songs: Song[] = [];
 let queue: Item[] = [];
 /** Queues the event stream has brought: see send(). */
 let streamed = 0;
+/** Whether the TV is listening: songs queued without it wait for it. */
+let tvThere = true;
 let term = '';
 const chosen = new Set<string>();
 
@@ -74,14 +76,16 @@ const clock = (seconds: number): string =>
 
 /* ------------------------------- joining ------------------------------- */
 
-function showJoin(error?: string): void {
+/** The code box, with why it is showing. `keep` leaves this page's code in
+ *  it, to be corrected; a room that has closed wants the new one instead. */
+function showJoin(error?: string, keep = true): void {
   element('main').hidden = true;
   element('join').hidden = false;
   const message = element('join-error');
   message.hidden = !error;
   if (error) message.textContent = error;
   const input = element<HTMLInputElement>('join-code');
-  if (code) input.value = code;
+  input.value = keep ? code : '';
   input.focus();
 }
 
@@ -95,11 +99,9 @@ element('join').addEventListener('submit', (event) => {
   location.href = `/r/${typed}`;
 });
 
-function closed(text: string): void {
-  element('main').hidden = true;
-  const box = element('closed');
-  box.hidden = false;
-  box.textContent = text;
+/** The room is gone: straight to the code box, for the TV's new code. */
+function closed(text = ROOM_CLOSED): void {
+  showJoin(text, false);
 }
 
 /* ------------------------------- the queue ------------------------------ */
@@ -138,8 +140,12 @@ function renderQueue(): void {
   }
 }
 
-function setQueue(items: Item[]): void {
-  queue = items;
+interface State { queue: Item[]; tv: boolean }
+
+function setState(state: State): void {
+  queue = state.queue;
+  tvThere = state.tv;
+  element('tv-off').hidden = tvThere;
   renderQueue();
   renderSongs();
 }
@@ -152,18 +158,18 @@ async function send(body: Record<string, unknown>): Promise<{ already?: boolean;
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ me: myId, ...body }),
     });
-    if (response.status === 404) {
-      closed(ROOM_CLOSED);
+    if (response.status === 404 || response.status === 410) {
+      closed();
       return null;
     }
     if (!response.ok) {
       toast('That did not work — try again.');
       return null;
     }
-    const answer = await response.json() as { queue: Item[]; already?: boolean; place?: number };
+    const answer = await response.json() as State & { already?: boolean; place?: number };
     // What the stream brought meanwhile may be newer than the answer, and
     // the stream catches up with the answer anyway.
-    if (streamed === before) setQueue(answer.queue);
+    if (streamed === before) setState(answer);
     return answer;
   } catch {
     toast('No connection — try again.');
@@ -173,11 +179,19 @@ async function send(body: Record<string, unknown>): Promise<{ already?: boolean;
 
 async function add(song: Song): Promise<void> {
   const name = element<HTMLInputElement>('name').value.trim();
+  saveName(name);
   const answer = await send({ op: 'add', id: song.id, name });
   if (!answer) return;
+  const place = ordinal(answer.place ?? 0);
   toast(answer.already
-    ? `${song.title} is already ${ordinal(answer.place ?? 0)} in the queue`
-    : `${song.title} — ${ordinal(answer.place ?? 0)} in the queue`);
+    ? `${song.title} is already ${place} in the queue`
+    : tvThere
+      ? `${song.title} — ${place} in the queue`
+      : `${song.title} — ${place} in the queue, once the TV is back`);
+}
+
+function saveName(name: string): void {
+  try { localStorage.setItem(NAME_KEY, name); } catch { /* this visit only */ }
 }
 
 /* ------------------------------- the songs ------------------------------ */
@@ -255,19 +269,19 @@ function listen(): void {
   const events = new EventSource(`${api}/events?me=${encodeURIComponent(myId)}`);
   events.onmessage = (event: MessageEvent<string>) => {
     try {
-      setQueue((JSON.parse(event.data) as { queue: Item[] }).queue);
+      setState(JSON.parse(event.data) as State);
       streamed += 1;
     } catch { /* the next one will do */ }
   };
   events.addEventListener('gone', () => {
     events.close();
-    closed(ROOM_CLOSED);
+    closed();
   });
   // A 404 on reconnecting: the server forgot the room (it restarted, and the
   // TV has a new code by now).
   events.onerror = () => {
     if (events.readyState === EventSource.CLOSED) {
-      closed('Lost the room — scan the code on the TV again.');
+      closed('Lost the room. Scan the code on the TV again, or type it here.');
     }
   };
 }
@@ -289,6 +303,10 @@ async function start(): Promise<void> {
     showJoin('No room with that code. Check the code on the TV.');
     return;
   }
+  if (response.status === 410) {
+    closed();
+    return;
+  }
   if (response.status === 429) {
     showJoin('Too many wrong codes — wait a few minutes.');
     return;
@@ -297,22 +315,20 @@ async function start(): Promise<void> {
     showJoin('The room did not answer — try again.');
     return;
   }
-  const room = await response.json() as { songs: Song[]; queue: Item[] };
+  const room = await response.json() as State & { songs: Song[] };
   songs = room.songs;
   element('main').hidden = false;
 
   const name = element<HTMLInputElement>('name');
   name.value = localStorage.getItem(NAME_KEY) ?? '';
-  name.addEventListener('change', () => {
-    try { localStorage.setItem(NAME_KEY, name.value.trim()); } catch { /* this visit only */ }
-  });
+  name.addEventListener('change', () => saveName(name.value.trim()));
   element<HTMLInputElement>('search').addEventListener('input', (event) => {
     term = (event.target as HTMLInputElement).value.trim().toLowerCase();
     renderSongs();
   });
 
   renderLanguages();
-  setQueue(room.queue);
+  setState(room);
   listen();
 }
 

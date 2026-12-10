@@ -129,8 +129,12 @@ function showScreen(name: string): void {
     section.classList.toggle('active', section.id === name);
   }
   syncBackEntry();
-  // A song starting is the end of any "not yet".
-  if (name === 'sing') auto.held = false;
+  if (name === 'sing') {
+    // A song starting is the end of any "not yet", and of the QR code.
+    auto.held = false;
+    const dialog = element<HTMLDialogElement>('room-dialog');
+    if (dialog.open) dialog.close();
+  }
   autoplay(true);
 }
 
@@ -438,28 +442,43 @@ function takeFromQueue(song: SongEntry): void {
 
 /** The room's queue as last heard, to be read again when the song list grows. */
 let roomItems: RoomItem[] = [];
-/** Songs the room has queued that this tab's list lacked, each worth one reload. */
-const unknownIds = new Set<string>();
+/** Songs the room has queued that this tab's list lacks: a reload is on its
+ *  way for those in `reloading`; those still missing after it are not in the
+ *  library at all (deleted since, say) and are taken out of the room. */
+const unknown = { reloading: new Set<string>(), missing: new Set<string>() };
 
 /** The room's queue, as the server has it now. */
 function roomQueue(items: RoomItem[]): void {
   roomItems = items;
   const byId = new Map(songs.map((song) => [song.id, song]));
   queue.length = 0;
-  let unknown = false;
+  let reload = false;
   for (const item of items) {
     const song = byId.get(item.id);
     if (song) {
       queue.push({ song, by: item.by, entry: item.entry });
-    } else if (!unknownIds.has(item.id)) {
-      unknownIds.add(item.id);
-      unknown = true;
+    } else if (unknown.missing.has(item.id)) {
+      // Not even after a reload: nobody can sing it, so out it goes rather
+      // than sit at the head of the queue on every phone.
+      if (room) void room.drop(item.entry).catch(() => {});
+    } else if (!unknown.reloading.has(item.id)) {
+      unknown.reloading.add(item.id);
+      reload = true;
     }
   }
-  // The room knows a song this tab does not: the library has grown since the
-  // list was loaded, and a phone has queued one of the new ones. Left out,
-  // it would stay in the room's queue for good: on the phones, never sung.
-  if (unknown) void reloadSongs();
+  // The room knows a song this tab does not: the library has most likely
+  // grown since the list was loaded, and a phone has queued one of the new
+  // ones. Left out, it would stay in the room's queue for good: on the
+  // phones, never sung.
+  if (reload) {
+    void reloadSongs().then((loaded) => {
+      // Only a list actually read again proves a song is not in it: a failed
+      // reload leaves them to be tried on the room's next word.
+      for (const id of unknown.reloading) if (loaded) unknown.missing.add(id);
+      unknown.reloading.clear();
+      if (room) roomQueue(roomItems);
+    });
+  }
   // Say so on the singing screen, where the strip cannot be seen.
   const fresh = items.filter((item) => item.entry > lastEntry && item.by);
   lastEntry = Math.max(lastEntry, ...items.map((item) => item.entry));
@@ -512,7 +531,9 @@ const auto = {
 
 function autoScreen(): 'browse' | 'result' | null {
   if (isPhone || queue.length === 0 || auto.held || songsStarting > 0) return null;
-  if (document.querySelector('dialog[open]')) return null;
+  // Settings and Add songs stop it. The QR code does not: it is up so that
+  // people can queue, and the countdown says so inside it.
+  if (document.querySelector('dialog[open]:not(#room-dialog)')) return null;
   if (element('browse').classList.contains('active')) return 'browse';
   if (element('result').classList.contains('active')) return 'result';
   return null;
@@ -544,6 +565,7 @@ function stopCountdown(): void {
   window.clearInterval(auto.timer);
   auto.timer = 0;
   element('autoplay').hidden = true;
+  element('room-dialog-next').hidden = true;
 }
 
 /** Redraw the banner, and start the song once the countdown has run out. */
@@ -554,19 +576,16 @@ function autoTick(): void {
     return;
   }
   const left = auto.deadline - performance.now();
+  const when = left > 0 ? `starts in ${Math.ceil(left / 1000)}` : 'ready — Start now';
   element('autoplay').hidden = false;
   element('autoplay-song').textContent = queuedLabel(next);
-  const bar = element('autoplay-bar');
-  if (left > 0) {
-    element('autoplay-when').textContent = `starts in ${Math.ceil(left / 1000)}`;
-    bar.style.transform = `scaleX(${left / auto.length})`;
-    return;
-  }
-  if (!mayPlay()) {
-    element('autoplay-when').textContent = 'ready — Start now';
-    bar.style.transform = 'scaleX(0)';
-    return;
-  }
+  element('autoplay-when').textContent = when;
+  element('autoplay-bar').style.transform = `scaleX(${Math.max(0, left) / auto.length})`;
+  // The banner is behind the QR dialog when that is open: it says it too.
+  const inDialog = element('room-dialog-next');
+  inDialog.hidden = false;
+  inDialog.textContent = `Up next: ${queuedLabel(next)} · ${when}`;
+  if (left > 0 || !mayPlay()) return;
   // Time's up: put the countdown away first. startSong then holds it off
   // (songsStarting) until the song is on screen.
   stopCountdown();
@@ -3489,27 +3508,29 @@ async function main(): Promise<void> {
     element<HTMLDialogElement>('room-dialog').showModal();
   });
   void bindLibrary({
-    songsChanged: reloadSongs,
+    songsChanged: async () => { await reloadSongs(); },
     opening: stopPreview,
     languages: () => songs.map((song) => song.language),
   });
 }
 
 /** Fetch the song list again — a downloaded song has just been added — and
- *  redraw it, keeping the search, the filters and the queue as they are. */
-async function reloadSongs(): Promise<void> {
+ *  redraw it, keeping the search, the filters and the queue as they are.
+ *  Whether the list was read. */
+async function reloadSongs(): Promise<boolean> {
   try {
     const response = await fetch('songs.json', { cache: 'no-store' });
     const manifest = await response.json() as Manifest;
-    if (manifest.version !== MANIFEST_VERSION) return;
+    if (manifest.version !== MANIFEST_VERSION) return false;
     songs = manifest.songs;
   } catch {
-    return;
+    return false;
   }
   renderLanguages();
   renderVoice();
-  if (room) roomQueue(roomItems);         // which redraws the grid
+  if (room && unknown.reloading.size === 0) roomQueue(roomItems);   // which redraws the grid
   else renderGrid();
+  return true;
 }
 
 void main().catch((error: unknown) => {

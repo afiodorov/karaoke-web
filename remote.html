@@ -23,6 +23,9 @@
 </form>
 
 <main id="main" hidden>
+  <p id="tv-off" class="tv-off" hidden>The TV isn't connected right now. Songs you
+  add will wait for it.</p>
+
   <label class="name">Your name
     <input id="name" maxlength="24" autocomplete="nickname" spellcheck="false"
       placeholder="so the room knows whose turn it is">
@@ -43,7 +46,6 @@
   <p id="more" class="muted" hidden></p>
 </main>
 
-<p id="closed" class="closed" hidden></p>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script type="module" src="/src/remote.ts"></script>

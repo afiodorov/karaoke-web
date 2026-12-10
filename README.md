@@ -126,7 +126,10 @@ the audio, video and covers stay behind the sign-in.
 The room belongs to the tab: a reload keeps it (and its code), a new tab or a
 new day gets a new one, and a room nobody has used for six hours closes. It
 lives in memory on the server (`scripts/roomd.py`), so a restart there closes
-every room; the TV opens a new one by itself, with a new code. Without roomd
+every room; the TV opens a new one by itself, with a new code, and the phones
+land on a box to type it in. Phones are told when the TV is not connected —
+a closed laptop, a closed tab — so nobody queues into silence wondering why.
+The countdown carries on while the big QR code is up, and says so inside it. Without roomd
 at all — plain `npm run dev` — there is no QR code and the queue is the tab's,
 as before. To try it locally:
 

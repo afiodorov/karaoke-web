@@ -23,14 +23,16 @@ authorization, which is why the path is not trusted on its own: a path is
 easy to dress up (`/__room/guest/../tv/open`), a header Caddy overwrote is not.
 
   TV     POST /__room/tv/open                {code?, host?} -> {code, host, queue}
-         GET  /__room/tv/<code>/events?host=  server-sent events: {queue}
+         GET  /__room/tv/<code>/events?host=  server-sent events: {queue, tv}
          POST /__room/tv/<code>              {host, op: add|drop|take, id?, entry?}
-  GUEST  GET  /__room/guest/<code>?me=        {songs, queue}
-         GET  /__room/guest/<code>/events?me= server-sent events: {queue}
+  GUEST  GET  /__room/guest/<code>?me=        {songs, queue, tv}
+         GET  /__room/guest/<code>/events?me= server-sent events: {queue, tv}
          POST /__room/guest/<code>           {me, op: add|drop, id?, name?, entry?}
 
 `me` is a random id the phone makes up and keeps; it is how "yours" is known,
-and it is never sent to anybody else.
+and it is never sent to anybody else. `tv` says whether the TV is listening
+right now. A guest asking for a room that has closed gets 410, not 404: that
+code was real, so it is not counted as a guess.
 
   MANIFEST   the served songs.json, read for the song list   ro
   PORT       default 8000
@@ -39,6 +41,8 @@ import json
 import os
 import re
 import secrets
+import select
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -52,6 +56,7 @@ MAX_ROOMS = 200
 MAX_QUEUE = 300
 MAX_BODY = 4096
 PING = 20                       # seconds between keep-alives on an event stream
+CHECK = 5                       # seconds between looks at whether its client has gone
 
 # No 0/O, 1/I/L: read off a TV across a room and typed on a phone.
 ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
@@ -59,8 +64,17 @@ CODE_LENGTH = 6                 # 31^6, about 887 million
 CODE = re.compile(f'^[{ALPHABET}]{{{CODE_LENGTH}}}$')
 
 # Wrong codes, per address: a code is a pass, so guessing one is throttled.
-MISSES_ALLOWED = 30
+# Generous, because a party shares one address: after a restart every phone
+# still open on the old room asks for it once. At 60 per 10 minutes, finding
+# a live code by guessing still takes the better part of a century.
+MISSES_ALLOWED = 60
 MISS_WINDOW = 600
+# A room's code, once it closes, is remembered this long: asking for it is
+# then "closed", not a wrong guess, and the phone can say so.
+REMEMBER_CLOSED = 24 * 3600
+# Open event streams per room. Far more phones than any room holds; the cap is
+# there so that one client opening thousands cannot use up the server.
+MAX_STREAMS = 100
 
 
 class Room:
@@ -72,6 +86,7 @@ class Room:
         self.version = 0
         self.touched = time.monotonic()
         self.watchers = 0       # open event streams; a room being watched is not idle
+        self.tvs = 0            # of which the TV's: guests are told whether it is there
         self.changed = threading.Condition(lock)
         self.closed = False
 
@@ -92,9 +107,16 @@ class Room:
             for item in self.queue
         ]
 
+    def state(self, me=None):
+        """What an event stream and a guest are sent: the queue, and whether a
+        TV is listening — songs queued with no TV there wait, and a guest
+        should know that rather than wonder why nothing plays."""
+        return {'queue': self.view(me), 'tv': self.tvs > 0}
+
 
 lock = threading.Lock()
 rooms = {}
+closed_codes = {}               # code -> when it closed
 misses = {}                     # address -> [timestamps]
 
 
@@ -136,6 +158,9 @@ def sweep():
             for room in list(rooms.values()):
                 if room.watchers == 0 and now - room.touched > IDLE:
                     close(room)
+            for code, when in list(closed_codes.items()):
+                if now - when > REMEMBER_CLOSED:
+                    del closed_codes[code]
             for address, stamps in list(misses.items()):
                 kept = [t for t in stamps if now - t < MISS_WINDOW]
                 if kept:
@@ -148,6 +173,7 @@ def close(room):
     """Under the lock."""
     room.closed = True
     rooms.pop(room.code, None)
+    closed_codes[room.code] = time.monotonic()
     room.changed.notify_all()
 
 
@@ -187,6 +213,10 @@ class Throttled(Exception):
     """This address has guessed wrong too often lately."""
 
 
+class Closed(Exception):
+    """The code was a room's, and that room has closed."""
+
+
 def guest_room(code, address):
     """The room with this code, or None, counting misses against the address;
     Throttled when it has missed too often to be told either way."""
@@ -196,7 +226,10 @@ def guest_room(code, address):
         if len(stamps) >= MISSES_ALLOWED:
             misses[address] = stamps
             raise Throttled
-        room = rooms.get(code) if CODE.match(code or '') else None
+        valid = isinstance(code, str) and CODE.match(code)
+        room = rooms.get(code) if valid else None
+        if room is None and valid and code in closed_codes:
+            raise Closed
         if room is None:
             stamps.append(now)
             misses[address] = stamps
@@ -252,6 +285,9 @@ BAD_REQUEST = {'error': 'bad request'}
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
+    # A client that opens a connection and then says nothing gives its thread
+    # back after this long. Event streams are unaffected: they only write.
+    timeout = 60
 
     def log_message(self, fmt, *args):     # no addresses or codes in the log
         pass
@@ -315,44 +351,79 @@ class Handler(BaseHTTPRequestHandler):
             except Throttled:
                 self.reply(429, {'error': 'too many wrong codes; wait a few minutes'})
                 return None
+            except Closed:
+                self.reply(410, {'error': 'this room has closed'})
+                return None
         if room is None:
             self.reply(404, NO_ROOM)
         return room
 
-    def events(self, room, me=None):
+    def events(self, room, me=None, tv=False):
         """Stream the queue whenever it changes, until the room closes or the client goes."""
-        self.send_response(200)
-        self.send_header('Content-Type', 'text/event-stream')
-        self.send_header('Cache-Control', 'no-store')
-        self.send_header('X-Accel-Buffering', 'no')
-        self.end_headers()
-        self.close_connection = True
-        seen = -1
         with lock:
-            room.watchers += 1
+            full = room.watchers >= MAX_STREAMS
+            if not full:
+                room.watchers += 1
+                room.tvs += tv
+                if tv and room.tvs == 1:
+                    room.bump()            # guests: the TV is here
+        if full:
+            return self.reply(429, {'error': 'too many open'})
+        # Counted from here, so everything after is inside the try: a client
+        # gone before the headers are out must still be counted out, or its
+        # room looks watched for ever and never closes.
+        seen = -1
+        wrote = time.monotonic()
         try:
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/event-stream')
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Accel-Buffering', 'no')
+            self.end_headers()
+            self.close_connection = True
             while True:
                 with lock:
                     if room.version == seen and not room.closed:
-                        room.changed.wait(PING)
+                        room.changed.wait(CHECK)
                     closed = room.closed
+                    message = None
                     if not closed and room.version != seen:
                         seen = room.version
-                        message = 'data: ' + json.dumps({'queue': room.view(me)}) + '\n\n'
-                    else:
-                        message = ': ping\n\n'
+                        message = 'data: ' + json.dumps(room.state(me)) + '\n\n'
                 if closed:
                     self.wfile.write(b'event: gone\ndata: {}\n\n')
                     self.wfile.flush()
                     return
+                if message is None:
+                    # Nothing new. Is anybody still there? A write would only
+                    # find out on the one after next; the socket says now.
+                    if self.hung_up():
+                        return
+                    if time.monotonic() - wrote < PING:
+                        continue
+                    message = ': ping\n\n'
                 self.wfile.write(message.encode())
                 self.wfile.flush()
+                wrote = time.monotonic()
         except (BrokenPipeError, ConnectionResetError, OSError):
             return
         finally:
             with lock:
                 room.watchers -= 1
-                room.touch()
+                room.tvs -= tv
+                if tv and room.tvs == 0 and not room.closed:
+                    room.bump()            # guests: the TV has gone
+                else:
+                    room.touch()
+
+    def hung_up(self):
+        """Whether the client has closed its end: an event stream's client never
+        sends anything, so the socket turning readable means it has gone."""
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and self.connection.recv(1, socket.MSG_PEEK) == b''
+        except OSError:
+            return True
 
     # --- requests
 
@@ -371,7 +442,7 @@ class Handler(BaseHTTPRequestHandler):
         if room is None:
             return None
         if kind == 'tv':
-            return self.events(room)
+            return self.events(room, tv=True)
         me = clean_me(first('me'))
         if rest == 'events':
             return self.events(room, me)
@@ -379,8 +450,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, NOT_FOUND)
         with lock:
             room.touch()
-            queue = room.view(me)
-        return self.reply(200, {'code': room.code, 'songs': songs()['list'], 'queue': queue})
+            state = room.state(me)
+        return self.reply(200, {'code': room.code, 'songs': songs()['list'], **state})
 
     def do_POST(self):                     # noqa: N802
         route = self.route()
@@ -424,14 +495,14 @@ class Handler(BaseHTTPRequestHandler):
                 if item is None:
                     return 400, {'error': 'not a song in the library'}
                 return 200, {'already': already, 'place': room.queue.index(item) + 1,
-                             'queue': room.view(me)}
+                             **room.state(me)}
             # The TV drops and takes (starts) anything; a guest only drops their own.
             if op == 'drop' or (op == 'take' and me is None):
                 entry = body.get('entry')
                 if not isinstance(entry, int) or isinstance(entry, bool):
                     return 400, BAD_REQUEST
                 removed = remove(room, entry, me)
-                return 200, {'removed': removed, 'queue': room.view(me)}
+                return 200, {'removed': removed, **room.state(me)}
         return 400, BAD_REQUEST
 
 

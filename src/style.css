@@ -695,3 +695,7 @@ html.phone .room-badge { display: none; }
   cursor: pointer; text-align: left;
 }
 .queued-sing:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.room-dialog .room-next {
+  margin: 10px 0; padding: 8px 12px; border-radius: 10px;
+  border: 1px solid var(--accent); color: var(--accent); font-variant-numeric: tabular-nums;
+}

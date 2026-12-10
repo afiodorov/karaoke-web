@@ -224,12 +224,11 @@
       <input id="show-video" type="checkbox">
       Play music videos
     </label>
-    <label class="check">
-      <input id="prefer-instrumental" type="checkbox">
-      Start songs without the vocals
-      <small>On songs with the <span class="no-vocals-icon" aria-hidden="true"></span>
-      icon, which have an instrumental. The vocals button and M step through
-      100%, 30% and off while singing.</small>
+    <label>Vocals: <output id="vocals-out"></output>
+      <input id="vocals-level" type="range" min="0" max="100" step="5">
+      <small>How loud the singer on the recording starts, on songs with the
+      <span class="no-vocals-icon" aria-hidden="true"></span> icon, which have
+      an instrumental. The vocals button and M still change it while singing.</small>
     </label>
     <label class="check">
       <input id="practice" type="checkbox">

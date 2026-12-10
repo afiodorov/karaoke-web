@@ -116,9 +116,10 @@ export interface Settings {
   /** How loud the backing track plays, 0..1. The up and down arrows set it
    *  while singing, because the laptop is usually across the room. */
   volume: number;
-  /** Start songs on their instrumental — the recording with the vocals taken
-   *  out — where there is one. M still switches either way, for that song. */
-  preferInstrumental: boolean;
+  /** How loud the vocals start, 0..1, on songs that have an instrumental: 1 is
+   *  the recording, 0 the instrumental. M and the vocals button still change
+   *  it for that song. A phone plays one file at a time, so there it is 0 or 1. */
+  vocals: number;
   /** Peak amplitude below which a window counts as silence. */
   threshold: number;
   /** Foldback: how much of the singer's own microphone goes back through the
@@ -134,6 +135,8 @@ export interface Settings {
   /** Set once the phone defaults (no vocals, no video) have been applied, so
    *  they are applied once and a later choice in Settings sticks. */
   phoneDefaults?: boolean;
+  /** ios-audio hack: set once the iPad defaults (see ios-audio.ts) are in. */
+  ipadDefaults?: boolean;
 }
 
 /**

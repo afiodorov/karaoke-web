@@ -1,6 +1,7 @@
 // Microphone capture and pitch detection on the main thread.
 
 import workletUrl from './pitch-processor.ts?worker&url';
+import { micClosed, micOpened, micOpening } from './ios-audio';   // ios-audio hack
 import type { PcmMessage, PitchMessage, PitchSource } from './types';
 
 export interface MicOptions {
@@ -41,12 +42,14 @@ export class Mic implements PitchSource {
       autoGainControl: false,
       channelCount: 1,
     };
+    micOpening();                                   // ios-audio hack
     if (deviceId) {
       audio.deviceId = { exact: deviceId };
       this.stream = await navigator.mediaDevices.getUserMedia({ audio, video: false });
     } else {
       this.stream = await this.systemDefault(audio);
     }
+    micOpened();                                    // ios-audio hack
 
     // Everything past here can still fail — a 404 on the worklet chunk after a
     // deploy, say. Without this the tracks stay live and unreachable, and the
@@ -202,7 +205,9 @@ export class Mic implements PitchSource {
   stop(): void {
     this.pcmListener = null;
     this.monitorGain = null;
+    const wasOpen = this.stream !== null;
     this.stream?.getTracks().forEach((track) => track.stop());
+    if (wasOpen) micClosed();                       // ios-audio hack
     void this.context?.close();
     this.context = null;
     this.stream = null;

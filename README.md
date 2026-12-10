@@ -286,10 +286,13 @@ another song forgets it.
 While singing, **M** or the same button beside **Finish** changes the level at
 once, mid-line if need be.
 
-**Start songs without the vocals**, in Settings, makes "off" the default
-wherever there is an instrumental: the button starts lit. The button and M
-still step either way, for that song only — one press does not change how every
-song after it starts. A song without an instrumental just plays the recording.
+The **Vocals** slider, in Settings, sets the level every song starts at,
+anywhere from off to 100%, wherever there is an instrumental: below 100% the
+button starts lit. Moved during a song, it changes that song at once. The
+button and M still step either way, for that song only — one press does not
+change how every song after it starts. A song without an instrumental just
+plays the recording. A phone plays one file at a time, so there the slider is
+off or on.
 
 ### How the levels work
 
@@ -445,6 +448,15 @@ change applies at once, mid-song, without restarting the track.
   Settings pauses it, so the same microphone sampled there is the room on its
   own. If the two levels match, it is the room, and the noise gate is the
   setting that will help.
+- **iPhone and iPad (a workaround, to be removed)** — iOS turns the music
+  down, and to mono, the moment a page opens the microphone, and AirPods drop
+  to phone-call quality; a web page cannot switch that off (WebKit bugs
+  311451, 236219, 282939). `src/ios-audio.ts` softens it: the built-in
+  microphone is used rather than a headset's unless one is picked, the audio
+  session is nudged the way bug 282939 suggests, and an iPad starts with echo
+  cancellation off. The sing screen shows, after the microphone's name, what
+  is in force. Delete the file and the lines marked `ios-audio hack` once
+  WebKit fixes it.
 - **Hear yourself** — your own voice back through the speakers, the way a
   karaoke machine does it. Off by default, and deliberately: a microphone and
   a speaker in one room feed back, so this is for headphones, or a microphone

@@ -11,6 +11,7 @@ import {
 import type { Delays } from './calibration';
 import { bindLibrary } from './library';
 import { isPhone, isTouch } from './device';
+import { IPAD_DEFAULTS, builtInMic, iosAudioNote, isAppleMobile } from './ios-audio';   // ios-audio hack
 import { Game, noteName, playerColour } from './game';
 import { reach, singable, spanOf } from './range';
 import type { Reach, Span, Voice } from './range';
@@ -27,7 +28,7 @@ const BESTS_KEY = 'sing.best.v1';
 const DEFAULTS: Settings = {
   deviceId: '', singerName: '', secondSinger: false, secondDeviceId: '',
   secondSingerName: '',
-  difficulty: 1, micDelay: 60, threshold: 0.05, volume: 1, preferInstrumental: false,
+  difficulty: 1, micDelay: 60, threshold: 0.05, volume: 1, vocals: 1,
   monitor: 0,
   echoCancellation: true, showVideo: true, practice: false, tuning: false,
 };
@@ -36,7 +37,13 @@ function loadSettings(): Settings {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}');
     if (typeof stored !== 'object' || stored === null) return { ...DEFAULTS };
-    return { ...DEFAULTS, ...(stored as Partial<Settings>) };
+    const saved = stored as Partial<Settings> & { preferInstrumental?: unknown };
+    // Before the vocals slider there was a "start without the vocals" box.
+    if (saved.vocals === undefined && typeof saved.preferInstrumental === 'boolean') {
+      saved.vocals = saved.preferInstrumental ? 0 : 1;
+    }
+    delete saved.preferInstrumental;
+    return { ...DEFAULTS, ...saved };
   } catch {
     return { ...DEFAULTS };
   }
@@ -53,7 +60,7 @@ function loadSettings(): Settings {
  */
 function applyPhoneDefaults(loaded: Settings): Settings {
   if (!isPhone || loaded.phoneDefaults) return loaded;
-  const applied = { ...loaded, preferInstrumental: true, showVideo: false,
+  const applied = { ...loaded, vocals: 0, showVideo: false,
     echoCancellation: true, phoneDefaults: true };
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(applied));
@@ -61,7 +68,17 @@ function applyPhoneDefaults(loaded: Settings): Settings {
   return applied;
 }
 
-const settings = applyPhoneDefaults(loadSettings());
+/** ios-audio hack: an iPad's defaults, applied once, like a phone's. */
+function applyIpadDefaults(loaded: Settings): Settings {
+  if (!isAppleMobile || isPhone || loaded.ipadDefaults) return loaded;
+  const applied = { ...loaded, ...IPAD_DEFAULTS, ipadDefaults: true };
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(applied));
+  } catch { /* a full or disabled store: they apply for this visit */ }
+  return applied;
+}
+
+const settings = applyIpadDefaults(applyPhoneDefaults(loadSettings()));
 document.documentElement.classList.toggle('phone', isPhone);
 document.documentElement.classList.toggle('touch', isTouch);
 const saveSettings = (): void => localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
@@ -162,13 +179,21 @@ function singerName(player: number): string {
 /** Open one singer's microphone, or come back with why not. */
 async function openMic(player: number): Promise<MicAttempt> {
   try {
-    const mic = await new Mic().start({
+    const options = {
       deviceId: deviceIdFor(player),
       // Always on a phone: its speaker is right next to its microphone.
       echoCancellation: isPhone || settings.echoCancellation,
       threshold: settings.threshold,
       monitor: settings.monitor,
-    });
+    };
+    let mic = await new Mic().start(options);
+    // ios-audio hack: a headset's microphone drops AirPods to their
+    // phone-call link, so take the built-in one unless one was picked.
+    const own = options.deviceId ? null : await builtInMic(mic.label);
+    if (own) {
+      mic.stop();
+      mic = await new Mic().start({ ...options, deviceId: own });
+    }
     return { mic, problem: null };
   } catch (error) {
     return { mic: null, problem: error instanceof Error ? error.name : 'unknown error' };
@@ -1894,6 +1919,27 @@ async function loadAndStart(song: SongEntry): Promise<void> {
   }
 }
 
+/** The Vocals slider's starting point: the setting, as this device plays it. */
+function startingVocals(): number {
+  const level = Math.min(1, Math.max(0, settings.vocals));
+  return isPhone && isPartial(level) ? Math.round(level) : level;
+}
+
+/** The slider's readout: "off", or how loud. */
+function showVocalsSetting(): void {
+  element('vocals-out').textContent = settings.vocals === 0 ? 'off' : `${Math.round(settings.vocals * 100)}%`;
+}
+
+/** The Vocals slider moved while singing on the mixer: this song follows it. */
+function setSongVocals(level: number): void {
+  const song = currentSong;
+  if (!mix || !song?.instrumental) return;
+  vocals = level;
+  vocalsChoice = { id: song.id, level };
+  mix.setVocals(level);
+  showVocalsButton('sing-vocals', song, level);
+}
+
 /** What M will do next, for the key map. */
 function vocalsKeyText(): string {
   const next = mix ? nextLevel(vocals) : vocals === 0 ? 1 : 0;
@@ -1957,7 +2003,7 @@ function vocalsFor(song: SongEntry): number {
   if (!song.instrumental) return 1;
   const chosen = vocalsChoice?.id === song.id ? vocalsChoice.level : null;
   if (chosen !== null && !(isPhone && isPartial(chosen))) return chosen;
-  return settings.preferInstrumental ? 0 : 1;
+  return startingVocals();
 }
 
 /** Which single file plays a level on the <audio> element: the instrumental
@@ -2427,7 +2473,8 @@ function showOneMicState(micState: HTMLElement): boolean {
     return false;
   }
   const name = only.mic ? deviceName(only.mic.label) : '';
-  micState.textContent = name ? `Mic: ${name}` : 'Microphone live';
+  micState.textContent = (name ? `Mic: ${name}` : 'Microphone live')
+    + iosAudioNote(only.mic?.cancellingEcho ?? null);   // ios-audio hack
   return true;
 }
 
@@ -3050,7 +3097,7 @@ function bindSettings(): void {
   const threshold = element<HTMLInputElement>('threshold');
   const aec = element<HTMLInputElement>('aec');
   const showVideo = element<HTMLInputElement>('show-video');
-  const preferInstrumental = element<HTMLInputElement>('prefer-instrumental');
+  const vocalsLevel = element<HTMLInputElement>('vocals-level');
   const practice = element<HTMLInputElement>('practice');
   const tuning = element<HTMLInputElement>('tuning-on');
 
@@ -3069,14 +3116,17 @@ function bindSettings(): void {
     aec.disabled = true;
     const why = aec.parentElement?.querySelector('small');
     if (why) why.textContent = 'Always on for phones: the speaker is right next to the microphone.';
-    const vocalsWhy = preferInstrumental.parentElement?.querySelector('small');
+    // One file at a time (see startSong): on or off, nothing in between.
+    vocalsLevel.step = '100';
+    const vocalsWhy = vocalsLevel.parentElement?.querySelector('small');
     if (vocalsWhy) {
-      vocalsWhy.textContent = 'On for phones, so the microphone hears you rather than the '
-        + 'recording. The Vocals button turns them on or off while singing.';
+      vocalsWhy.textContent = 'Off for phones, so the microphone hears you rather than the '
+        + 'recording. A phone plays them on or off, nothing in between.';
     }
   }
   showVideo.checked = settings.showVideo;
-  preferInstrumental.checked = settings.preferInstrumental;
+  vocalsLevel.value = String(Math.round(startingVocals() * 100));
+  showVocalsSetting();
   practice.checked = settings.practice;
   tuning.checked = settings.tuning;
 
@@ -3181,9 +3231,16 @@ function bindSettings(): void {
     void reopenMics();                // take effect now, not next song
   });
   showVideo.addEventListener('change', () => { settings.showVideo = showVideo.checked; saveSettings(); });
-  preferInstrumental.addEventListener('change', () => {
-    settings.preferInstrumental = preferInstrumental.checked;
+  vocalsLevel.addEventListener('input', () => {
+    settings.vocals = Number(vocalsLevel.value) / 100;
     saveSettings();
+    showVocalsSetting();
+    // Mid-song, the mixer takes it at once; the phone's single file waits
+    // for the slider to be let go, since each change there is a reload.
+    if (mix) setSongVocals(settings.vocals);
+  });
+  vocalsLevel.addEventListener('change', () => {
+    if (!mix && game && (settings.vocals === 0) !== (vocals === 0)) void toggleVocals();
   });
   practice.addEventListener('change', () => { settings.practice = practice.checked; saveSettings(); });
   tuning.addEventListener('change', () => {

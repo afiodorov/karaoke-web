@@ -330,6 +330,19 @@ async function start(): Promise<void> {
   renderLanguages();
   setState(room);
   listen();
+  // A phone put away and taken out again may have lost its stream without
+  // being told (iOS does that): read the room afresh whenever it is back.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void refresh();
+  });
+}
+
+async function refresh(): Promise<void> {
+  try {
+    const response = await fetch(`${api}?me=${encodeURIComponent(myId)}`, { cache: 'no-store' });
+    if (response.status === 404 || response.status === 410) closed();
+    else if (response.ok) setState(await response.json() as State);
+  } catch { /* offline: the stream will catch up when it can */ }
 }
 
 void start();

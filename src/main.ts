@@ -531,6 +531,8 @@ const auto = {
 
 function autoScreen(): 'browse' | 'result' | null {
   if (isPhone || queue.length === 0 || auto.held || songsStarting > 0) return null;
+  // A tab nobody is looking at must not start singing, microphone and all.
+  if (document.visibilityState === 'hidden') return null;
   // Settings and Add songs stop it. The QR code does not: it is up so that
   // people can queue, and the countdown says so inside it.
   if (document.querySelector('dialog[open]:not(#room-dialog)')) return null;
@@ -648,7 +650,16 @@ function renderQueue(fresh: Set<number> = new Set()): void {
  */
 async function openRoom(): Promise<void> {
   if (isPhone) return;
-  room = await Room.open(
+  // No room server yet — it is restarting mid-deploy, say: keep asking,
+  // quietly and less and less often, so the QR code turns up by itself.
+  for (let wait = 5000; room === null; wait = Math.min(wait * 2, 60_000)) {
+    room = await openOnce();
+    if (room === null) await new Promise((done) => window.setTimeout(done, wait));
+  }
+}
+
+function openOnce(): Promise<Room | null> {
+  return Room.open(
     (items, opened) => {
       if (shownRoom !== opened.code) {
         showRoom(opened);
@@ -3500,6 +3511,8 @@ async function main(): Promise<void> {
       if (auto.deadline !== 0) autoplay(true);
     }, { capture: true, passive: true });
   }
+  // Back in view: a fresh countdown, not one that ran out unseen.
+  document.addEventListener('visibilitychange', () => autoplay(true));
   // Settings or Add songs open: no countdown behind them, and a fresh one after.
   for (const dialog of document.querySelectorAll('dialog')) {
     dialog.addEventListener('close', () => autoplay(true));

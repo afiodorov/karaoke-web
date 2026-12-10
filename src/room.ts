@@ -24,9 +24,33 @@ export interface RoomItem {
 }
 
 const KEY = 'sing.room.v1';
+/** Where the tabs of one browser ask each other who has which room. */
+const CHANNEL = 'sing.room';
 const API = '__room/tv';
 
 interface Saved { code: string; host: string }
+
+/**
+ * Whether another tab of this browser is showing the room with this code.
+ * Duplicating a tab copies its sessionStorage, room and host key included,
+ * and two TVs on one room would both count down and both sing every song.
+ * A tab that finds its room taken opens one of its own.
+ */
+function heldElsewhere(code: string): Promise<boolean> {
+  if (typeof BroadcastChannel === 'undefined') return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const channel = new BroadcastChannel(CHANNEL);
+    const answer = (held: boolean): void => {
+      channel.close();
+      resolve(held);
+    };
+    channel.onmessage = (event: MessageEvent<{ mine?: string }>) => {
+      if (event.data?.mine === code) answer(true);
+    };
+    channel.postMessage({ ask: code });
+    window.setTimeout(() => answer(false), 300);
+  });
+}
 
 async function post<T>(path: string, body: unknown): Promise<T> {
   const response = await fetch(`${API}/${path}`, {
@@ -50,7 +74,15 @@ export class Room {
     private readonly listener: (queue: RoomItem[], room: Room) => void,
     /** Asked for the songs to carry over when the server lost the room. */
     private readonly carry: () => string[],
-  ) {}
+  ) {
+    // Answer a duplicated tab asking whether this room is taken: it is.
+    if (typeof BroadcastChannel !== 'undefined') {
+      const channel = new BroadcastChannel(CHANNEL);
+      channel.onmessage = (event: MessageEvent<{ ask?: string }>) => {
+        if (this.code && event.data?.ask === this.code) channel.postMessage({ mine: this.code });
+      };
+    }
+  }
 
   /** The address the QR code sends a phone to. */
   get url(): string {
@@ -71,6 +103,8 @@ export class Room {
     try {
       saved = JSON.parse(sessionStorage.getItem(KEY) ?? '{}') as Partial<Saved>;
     } catch { /* nothing saved */ }
+    // Not when reopening our own room: we would only be asking ourselves.
+    if (saved.code && saved.code !== this.code && await heldElsewhere(saved.code)) saved = {};
     let opened: Saved & { queue: RoomItem[] };
     try {
       opened = await post('open', { code: saved.code, host: saved.host });

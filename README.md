@@ -100,8 +100,21 @@ Enter moves the evening along instead of repeating the same song. The queue
 lives for as long as the tab does and is deliberately not saved: a queue from
 last Saturday turning up on a Tuesday is worse than no queue.
 
+**Click a queued song to sing it now**, out of turn. However a song starts —
+its turn, a click in the strip, or its own card — it leaves the queue.
+
+**The queue plays itself.** With something queued and nobody singing, a banner
+counts down — ten seconds on the song list, twenty on the score card, so the
+score gets its moment — and the next song starts. **Start now** skips the wait;
+**Not yet** holds it until somebody queues another song. Anyone using the
+keyboard or mouse starts the countdown again, so a song never starts under the
+hands of somebody choosing one. A browser will not play sound on a page nobody
+has clicked since it loaded, so on a TV that was just switched on the banner
+waits at **Start now** instead.
+
 **Phones add songs too.** The top bar carries a QR code and a six-letter room
-code — click it for a bigger one, and the score card shows it as well. Anyone
+code — click it for a bigger one; the score card and a paused song show it as
+well. Anyone
 in the room scans it and gets a page with the song list, a search and the
 language chips, and taps a song to put it in the queue: **no sign-in**, the
 code is the pass. They give a name once, and the queue strip says whose each

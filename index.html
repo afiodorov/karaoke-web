@@ -100,6 +100,10 @@
     <button id="tp-fullscreen" hidden>Full screen</button>
     <button id="tp-finish">Finish &amp; see score</button>
   </div>
+  <div id="pause-room" class="pause-room" hidden>
+    <span id="pause-room-qr" class="qr" aria-hidden="true"></span>
+    <p>Scan to add songs<b id="pause-room-code"></b></p>
+  </div>
   <div id="loading" class="loading" hidden></div>
   <div id="tuning" class="tuning" hidden></div>
   <audio id="audio" preload="auto"></audio>
@@ -242,6 +246,18 @@
     <menu><button value="close" class="primary">Done</button></menu>
   </form>
 </dialog>
+
+<!-- Something is queued and nobody is singing: it starts by itself. -->
+<div id="autoplay" class="autoplay" role="status" hidden>
+  <span class="autoplay-text">
+    <small>Up next</small>
+    <b id="autoplay-song"></b>
+    <span id="autoplay-when" class="autoplay-when"></span>
+  </span>
+  <button id="autoplay-now" class="primary">Start now</button>
+  <button id="autoplay-wait" class="ghost">Not yet</button>
+  <i id="autoplay-bar" class="autoplay-bar" aria-hidden="true"></i>
+</div>
 
 <!-- The room's QR code, big enough to scan from the sofa. -->
 <dialog id="room-dialog" class="room-dialog">

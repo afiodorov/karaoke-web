@@ -652,7 +652,19 @@ body { touch-action: manipulation; }
   display: flex; flex-direction: column; align-items: center; gap: 8px;
   color: var(--muted); font-size: 13px; text-align: center;
 }
-.result-room[hidden] { display: none; }
+.result-room[hidden], .pause-room[hidden] { display: none; }
+/* The same, over a paused song: above the canvas, clear of the key map. */
+.pause-room {
+  position: absolute; right: 32px; bottom: 40px; z-index: 3;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  color: var(--muted); font-size: 13px; text-align: center;
+}
+.pause-room .qr { width: 170px; height: 170px; }
+.pause-room p { margin: 0; }
+.pause-room b {
+  display: block; margin-top: 3px; color: var(--accent);
+  font-size: 15px; letter-spacing: 0.12em;
+}
 .result-room .qr { width: 150px; height: 150px; }
 .result-room p { margin: 0; }
 /* A song a phone has just added says so for a moment. */
@@ -663,3 +675,32 @@ body { touch-action: manipulation; }
   100% { border-color: var(--line); box-shadow: none; }
 }
 html.phone .room-badge { display: none; }
+
+/* ---------- autoplay: the queued song, counting down ---------- */
+.autoplay {
+  position: fixed; z-index: 4; left: 50%; bottom: 78px; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 14px; max-width: calc(100% - 40px);
+  padding: 12px 14px 12px 20px; border-radius: 16px; overflow: hidden;
+  background: rgba(17, 20, 42, 0.95); border: 1px solid var(--accent);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
+}
+.autoplay[hidden] { display: none; }
+.autoplay-text { display: flex; flex-direction: column; min-width: 0; }
+.autoplay-text small {
+  color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.09em;
+}
+.autoplay-text b { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.autoplay-when { color: var(--accent); font-size: 13px; font-variant-numeric: tabular-nums; }
+.autoplay button { white-space: nowrap; }
+.autoplay-bar {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  background: var(--accent); transform-origin: left; transition: transform 0.25s linear;
+}
+/* The score card has its own "Next" button: the banner just counts. */
+#result.active ~ .autoplay #autoplay-now { display: none; }
+/* A queued song is a button: click it to sing it now. */
+.queued-sing {
+  padding: 0; border: none; background: none; color: inherit; font: inherit;
+  cursor: pointer; text-align: left;
+}
+.queued-sing:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }

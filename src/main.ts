@@ -129,6 +129,9 @@ function showScreen(name: string): void {
     section.classList.toggle('active', section.id === name);
   }
   syncBackEntry();
+  // A song starting is the end of any "not yet".
+  if (name === 'sing') autoHeld = false;
+  autoplay(true);
 }
 
 const PRACTICE_NOTICE = 'Practice mode — not scoring';
@@ -413,13 +416,22 @@ function dequeue(item: Queued): void {
   queueChanged();
 }
 
-/** Take the next song off the queue and sing it. */
+/** Sing the next song in the queue; startSong takes it off. */
 function startNextUp(): void {
-  const next = queue.shift();
-  if (!next) return;
-  if (room && next.entry !== null) void room.take(next.entry).catch(() => {});
+  const next = queue[0];
+  if (next) void startSong(next.song);
+}
+
+/**
+ * A song being sung leaves the queue, however it was started: by its turn
+ * coming, by clicking it in the strip to jump the queue, or from its card.
+ */
+function takeFromQueue(song: SongEntry): void {
+  const at = queue.findIndex((queued) => queued.song.id === song.id);
+  if (at < 0) return;
+  const [item] = queue.splice(at, 1);
+  if (room && item?.entry != null) void room.take(item.entry).catch(() => {});
   queueChanged();
-  void startSong(next.song);
 }
 
 /** The room's queue, as the server has it now. */
@@ -441,6 +453,101 @@ function queueChanged(fresh: Set<number> = new Set()): void {
   renderQueue(fresh);
   renderGrid();
   if (element('result').classList.contains('active')) renderNextUp();
+  // Somebody new in the queue overrides "not yet": they want to sing.
+  if (queue.length > autoHeldAt) autoHeld = false;
+  autoHeldAt = queue.length;
+  autoplay();
+}
+
+/* ------------------------------- autoplay ------------------------------- */
+
+/**
+ * A queue nobody acts on is the room adding songs and nothing happening. So
+ * with something queued and the TV idle — the song list, or the score card —
+ * the next song starts by itself after a countdown. Anybody using the
+ * keyboard or mouse restarts the countdown: someone is choosing, and a song
+ * must not start under their hands. "Not yet" holds it until somebody else
+ * queues a song or a song starts.
+ *
+ * Browsers refuse to play sound on a page nobody has clicked or typed on
+ * since it loaded. Then the countdown runs out to "Start now" instead of
+ * starting a song that would sit there silent.
+ */
+const AUTO_SECONDS = { browse: 10, result: 20 } as const;
+/** When the countdown runs out, in performance.now() time; 0 when none is running. */
+let autoDeadline = 0;
+let autoLength = 0;
+let autoTimer = 0;
+let autoHeld = false;
+let autoHeldAt = 0;
+
+function autoScreen(): 'browse' | 'result' | null {
+  if (isPhone || queue.length === 0 || autoHeld || songStarting) return null;
+  if (document.querySelector('dialog[open]')) return null;
+  if (element('browse').classList.contains('active')) return 'browse';
+  if (element('result').classList.contains('active')) return 'result';
+  return null;
+}
+
+/** May this page start sound without a click? Unknown means yes. */
+function mayPlay(): boolean {
+  const activation = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+  return activation?.hasBeenActive ?? true;
+}
+
+/** Start, keep or stop the countdown; `restart` begins it again from the top. */
+function autoplay(restart = false): void {
+  const where = autoScreen();
+  if (where === null) {
+    autoDeadline = 0;
+    window.clearInterval(autoTimer);
+    autoTimer = 0;
+    element('autoplay').hidden = true;
+    return;
+  }
+  if (autoDeadline === 0 || restart) {
+    autoLength = AUTO_SECONDS[where] * 1000;
+    autoDeadline = performance.now() + autoLength;
+  }
+  if (!autoTimer) autoTimer = window.setInterval(autoTick, 250);
+  autoTick();
+}
+
+function autoTick(): void {
+  const next = queue[0];
+  if (!next || autoScreen() === null) {
+    autoplay();
+    return;
+  }
+  const left = autoDeadline - performance.now();
+  const banner = element('autoplay');
+  banner.hidden = false;
+  element('autoplay-song').textContent =
+    `${next.song.artist} — ${next.song.title}${next.by ? ` · ${next.by}` : ''}`;
+  const bar = element('autoplay-bar');
+  if (left > 0) {
+    element('autoplay-when').textContent = `starts in ${Math.ceil(left / 1000)}`;
+    bar.style.transform = `scaleX(${left / autoLength})`;
+    return;
+  }
+  if (!mayPlay()) {
+    element('autoplay-when').textContent = 'ready — Start now';
+    bar.style.transform = 'scaleX(0)';
+    return;
+  }
+  // Time's up: put the countdown away first. startSong then holds it off
+  // (songStarting) until the song is on screen.
+  autoDeadline = 0;
+  window.clearInterval(autoTimer);
+  autoTimer = 0;
+  banner.hidden = true;
+  startNextUp();
+}
+
+function holdAutoplay(): void {
+  autoHeld = true;
+  autoHeldAt = queue.length;
+  autoplay();
 }
 
 function renderQueue(fresh: Set<number> = new Set()): void {
@@ -460,8 +567,12 @@ function renderQueue(fresh: Set<number> = new Set()): void {
     chip.className = item.entry !== null && fresh.has(item.entry) ? 'queued fresh' : 'queued';
     const position = document.createElement('b');
     position.textContent = String(index + 1);
-    const name = document.createElement('span');
+    // The song itself is a button: sing this one now, out of turn.
+    const name = document.createElement('button');
+    name.className = 'queued-sing';
+    name.title = `Sing ${song.title} now`;
     name.textContent = `${song.artist} — ${song.title}`;
+    name.addEventListener('click', () => void startSong(song));
     chip.append(position, name);
     if (item.by) {
       const who = document.createElement('i');
@@ -505,8 +616,10 @@ function showRoom(opened: Room): void {
   shownRoom = opened.code;
   const svg = qrSvg(opened.url);
   const shortUrl = opened.url.replace(/^https?:\/\//, '');
-  for (const id of ['room-qr', 'room-dialog-qr', 'result-room-qr']) element(id).innerHTML = svg;
-  for (const id of ['room-code', 'room-dialog-code', 'result-room-code']) {
+  for (const id of ['room-qr', 'room-dialog-qr', 'result-room-qr', 'pause-room-qr']) {
+    element(id).innerHTML = svg;
+  }
+  for (const id of ['room-code', 'room-dialog-code', 'result-room-code', 'pause-room-code']) {
     element(id).textContent = opened.code;
   }
   element('room-dialog-url').textContent = shortUrl;
@@ -1543,7 +1656,21 @@ function showPreparing(song: SongEntry, what: string): void {
   element('preview-hint').textContent = what;
 }
 
+/** A song is loading: no countdown may start another one meanwhile. */
+let songStarting = false;
+
 async function startSong(song: SongEntry): Promise<void> {
+  songStarting = true;
+  autoplay();
+  try {
+    await loadAndStart(song);
+  } finally {
+    songStarting = false;
+    autoplay();
+  }
+}
+
+async function loadAndStart(song: SongEntry): Promise<void> {
   const token = ++startToken;
   const superseded = (): boolean => token !== startToken;
 
@@ -1564,6 +1691,7 @@ async function startSong(song: SongEntry): Promise<void> {
   );
   hideNotice();
   currentSong = song;
+  takeFromQueue(song);
 
   let chart;
   try {
@@ -3083,6 +3211,14 @@ async function main(): Promise<void> {
   // the way to the fix.
   element('mic-state').addEventListener('click', () => { if (isTouch) openSettings(); });
   if (isTouch) setInterval(syncTouchControls, 250);
+  // A paused song is a good moment to queue the next one: the QR code shows.
+  setInterval(() => {
+    const paused = room !== null && game !== null && game.paused
+      && element('sing').classList.contains('active')
+      && document.querySelector('dialog[open]') === null
+      && switchingTrack !== game;
+    element('pause-room').hidden = !paused;
+  }, 250);
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('popstate', onPopState);
   const dialogs = new MutationObserver(syncBackEntry);
@@ -3304,6 +3440,18 @@ async function main(): Promise<void> {
   renderQueue();
   renderGrid();
   void openRoom();
+  element('autoplay-now').addEventListener('click', () => startNextUp());
+  element('autoplay-wait').addEventListener('click', () => holdAutoplay());
+  // Someone at the keyboard or mouse is choosing: start the countdown again.
+  for (const kind of ['keydown', 'pointerdown', 'wheel'] as const) {
+    document.addEventListener(kind, () => {
+      if (autoDeadline !== 0) autoplay(true);
+    }, { capture: true, passive: true });
+  }
+  // Settings or Add songs open: no countdown behind them, and a fresh one after.
+  for (const dialog of document.querySelectorAll('dialog')) {
+    dialog.addEventListener('close', () => autoplay(true));
+  }
   element('room-badge').addEventListener('click', () => {
     element<HTMLDialogElement>('room-dialog').showModal();
   });

@@ -515,6 +515,14 @@ body { touch-action: manipulation; }
 .touch-pause button { min-height: 52px; font-size: 17px; border-radius: 14px; }
 .touch-pause button[hidden] { display: none; }
 .touch-pause button:not(.primary) { background: rgba(20, 23, 44, 0.92); }
+.tp-slider {
+  display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 10px;
+  padding: 10px 16px; border-radius: 14px; font-size: 17px;
+  background: rgba(20, 23, 44, 0.92);
+}
+.tp-slider[hidden] { display: none; }
+.tp-slider output { justify-self: end; font-weight: 600; }
+.tp-slider input { grid-column: 1 / -1; width: 100%; min-height: 32px; }
 .skip-btn {
   /* Where the canvas says "starts in 12s": the lyrics are below it, and in
      an intro or an outro the staff above it is empty. */

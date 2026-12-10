@@ -2847,9 +2847,16 @@ function syncTouchControls(): void {
     && switchingTrack !== current;
   panel.hidden = !paused;
   if (paused) {
+    // The mixer can play any level, so a slider; the <audio> element (a
+    // phone) one file or the other, so a button.
     const button = element<HTMLButtonElement>('tp-vocals');
-    button.hidden = !currentSong?.instrumental;
+    const slider = element('tp-vocals-level');
+    button.hidden = !currentSong?.instrumental || mix !== null;
+    slider.hidden = !currentSong?.instrumental || mix === null;
     button.textContent = vocals === 0 ? 'Vocals: off — turn on' : `Vocals: on — turn off`;
+    const input = element<HTMLInputElement>('tp-vocals-input');
+    if (document.activeElement !== input) input.value = String(Math.round(vocals * 100));
+    element('tp-vocals-out').textContent = vocals === 0 ? 'off' : `${Math.round(vocals * 100)}%`;
   }
   const action = current && !current.paused && !dialogOpen ? current.skipAction() : null;
   skip.hidden = action === null;
@@ -3307,6 +3314,12 @@ async function main(): Promise<void> {
     game.resume();
   });
   element('tp-vocals').addEventListener('click', () => { void toggleVocals(); });
+  // This song only, like M: the starting level is the one in Settings.
+  const tpVocals = element<HTMLInputElement>('tp-vocals-input');
+  tpVocals.addEventListener('input', () => {
+    setSongVocals(Number(tpVocals.value) / 100);
+    element('tp-vocals-out').textContent = vocals === 0 ? 'off' : `${Math.round(vocals * 100)}%`;
+  });
   element('tp-settings').addEventListener('click', openSettings);
   // Android has full screen; an iPhone has none (Add to Home Screen instead).
   const fullscreen = element<HTMLButtonElement>('tp-fullscreen');

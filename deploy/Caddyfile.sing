@@ -30,6 +30,45 @@
 		}
 	}
 
+	# ---- Open to anyone: phones adding songs to the TV's queue ----
+	#
+	# A guest scans the QR code on the TV and gets /r/<code>: a page listing
+	# the songs by name, and a button that queues one. No Google account: the
+	# room code is the pass, and roomd checks it. Nothing else is opened —
+	# the audio, video and covers under /songs/ stay behind the sign-in.
+
+	# The phone page. One HTML file whatever the code; it reads the code from
+	# the path.
+	handle /r/* {
+		root * /srv/sing/app
+		rewrite * /remote.html
+		header Cache-Control "no-cache"
+		file_server
+	}
+	handle /r {
+		redir * /r/
+	}
+
+	# The built JavaScript and CSS the phone page loads. The app's own bundle
+	# is in here too, and is readable without signing in now: it is built
+	# from a public repository and holds nothing that is not there.
+	handle /assets/* {
+		root * /srv/sing/app
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+		encode gzip
+	}
+
+	# The guest half of roomd. X-Room-Guest says "came in without signing
+	# in", and roomd lets such a request do only what a guest may, whatever
+	# its path says. header_up replaces anything the client sent.
+	handle /__room/guest/* {
+		reverse_proxy roomd:8000 {
+			header_up X-Room-Guest 1
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
 	handle {
 		# `route` and not bare directives: Caddy would otherwise sort these by
 		# its own directive order, and the file servers must run *after* the
@@ -72,6 +111,16 @@
 			# answers 403 to all but the admin, the same way gapd does.
 			handle /__songd/* {
 				reverse_proxy songd:8000
+			}
+
+			# The TV's half of roomd: opening a room and running its queue.
+			# Signed in, like everything in here. The header roomd reads as
+			# "a guest" is stripped, so a signed-in TV is never mistaken for
+			# one and a guest can never reach this through it.
+			handle /__room/tv/* {
+				reverse_proxy roomd:8000 {
+					header_up -X-Room-Guest
+				}
 			}
 
 			# The song library: 7.3 GB of audio, art and video straight off

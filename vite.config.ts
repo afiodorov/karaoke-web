@@ -115,19 +115,45 @@ function songLibrary(): Plugin {
   return {
     name: 'song-library',
     configureServer: (server) => {
+      server.middlewares.use(roomPage);
       server.middlewares.use(gapOverrides);
       server.middlewares.use(middleware);
     },
     configurePreviewServer: (server) => {
+      server.middlewares.use(roomPage);
       server.middlewares.use(gapOverrides);
       server.middlewares.use(middleware);
     },
   };
 }
 
+/** /r/<code> is the phone page, as Caddy's rewrite makes it in production. */
+const roomPage: Connect.NextHandleFunction = (req, _res, next) => {
+  if (/^\/r(\/|$)/.test(req.url ?? '')) req.url = '/remote.html';
+  next();
+};
+
+/**
+ * The room server, scripts/roomd.py, run by hand beside `npm run dev`:
+ *
+ *     MANIFEST=public/songs.json PORT=8790 python3 -I scripts/roomd.py
+ *
+ * The guest path gets the X-Room-Guest header here the way Caddy gives it in
+ * production; without roomd running these fail and the queue stays in the tab.
+ */
+const ROOMD = process.env.ROOMD ?? 'http://127.0.0.1:8790';
+const roomProxy = {
+  '/__room/guest': { target: ROOMD, headers: { 'X-Room-Guest': '1' } },
+  '/__room/tv': { target: ROOMD },
+};
+
 export default defineConfig({
   plugins: [songLibrary()],
-  build: { outDir: 'dist', target: 'es2022' },
-  server: { port: 8765, strictPort: true },
-  preview: { port: 8765, strictPort: true },
+  build: {
+    outDir: 'dist', target: 'es2022',
+    // Two pages: the app, and what a phone opens from the TV's QR code.
+    rollupOptions: { input: { main: 'index.html', remote: 'remote.html' } },
+  },
+  server: { port: 8765, strictPort: true, proxy: roomProxy },
+  preview: { port: 8765, strictPort: true, proxy: roomProxy },
 });

@@ -1,0 +1,108 @@
+/* The phone page: one column, big targets, the app's colours. */
+:root {
+  --bg: #0b0d1a;
+  --panel: rgba(255, 255, 255, 0.07);
+  --line: rgba(255, 255, 255, 0.14);
+  --text: #f4f5ff;
+  --muted: rgba(244, 245, 255, 0.55);
+  --accent: #ffd166;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 16px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+body { padding: 0 14px calc(80px + env(safe-area-inset-bottom)); }
+[hidden] { display: none !important; }
+button, input { font: inherit; color: inherit; }
+.muted { color: var(--muted); }
+
+.head {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: calc(14px + env(safe-area-inset-top)) 0 8px;
+}
+.head h1 { margin: 0; font-size: 22px; }
+.room { color: var(--accent); font-size: 13px; letter-spacing: 0.08em; }
+
+input {
+  width: 100%; padding: 12px 14px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--panel);
+  font-size: 16px;          /* below 16px iOS zooms the page on focus */
+}
+input:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.primary {
+  padding: 12px 20px; border-radius: 12px; border: none;
+  background: var(--accent); color: #2a1f00; font-weight: 650;
+}
+
+.join { padding-top: 10vh; display: grid; gap: 12px; }
+.join p { margin: 0; }
+.join input { text-align: center; font-size: 28px; letter-spacing: 0.2em; text-transform: uppercase; }
+.error { color: #f87171; }
+.closed { padding-top: 15vh; text-align: center; font-size: 18px; color: var(--muted); }
+
+.name { display: block; color: var(--muted); font-size: 13px; margin: 6px 0 14px; }
+.name input { margin-top: 6px; }
+
+.upnext {
+  border: 1px solid var(--line); background: var(--panel);
+  border-radius: 14px; padding: 12px 14px; margin-bottom: 14px;
+}
+.upnext h2 {
+  margin: 0 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.09em;
+  color: var(--muted); font-weight: 600;
+}
+.upnext h2 small { color: var(--accent); margin-left: 4px; }
+.upnext ol { margin: 0; padding: 0; list-style: none; counter-reset: place; }
+.upnext li { padding: 6px 0; display: flex; align-items: center; gap: 10px; counter-increment: place; }
+.upnext li::before {
+  content: counter(place); flex: none; width: 18px; text-align: right;
+  color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.upnext li.mine .what b { color: var(--accent); }
+.upnext p { margin: 0; font-size: 14px; }
+.what { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.what b, .what span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.what span { color: var(--muted); font-size: 14px; }
+.what small { color: var(--muted); font-size: 12px; opacity: 0.8; margin-top: 2px; }
+.by { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.drop {
+  width: 34px; height: 34px; border-radius: 50%; flex: none;
+  border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 18px;
+}
+
+/* The search stays at the top while the list scrolls under it. */
+.find {
+  position: sticky; top: 0; z-index: 1; background: var(--bg);
+  padding: 8px 0 10px; margin: 0 -14px; padding-left: 14px; padding-right: 14px;
+}
+.chips { display: flex; gap: 8px; overflow-x: auto; padding-top: 10px; scrollbar-width: none; }
+.chip {
+  flex: none; padding: 7px 14px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 14px;
+}
+.chip.on { background: var(--accent); color: #2a1f00; border-color: transparent; font-weight: 600; }
+
+.songs { list-style: none; margin: 0; padding: 0; }
+.song {
+  width: 100%; display: flex; align-items: center; gap: 12px; text-align: left;
+  padding: 12px 4px; border: none; border-bottom: 1px solid var(--line); background: none;
+}
+.song:active { background: var(--panel); }
+.state {
+  flex: none; width: 40px; height: 40px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 22px; font-weight: 600;
+  border: 1px solid var(--line); color: var(--accent);
+}
+.song.queued .state { background: var(--accent); color: #2a1f00; font-size: 14px; border-color: transparent; }
+
+.toast {
+  position: fixed; left: 14px; right: 14px; bottom: calc(18px + env(safe-area-inset-bottom));
+  padding: 14px 16px; border-radius: 14px; background: #1c2040; border: 1px solid var(--line);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  opacity: 0; transform: translateY(12px); transition: opacity 0.2s, transform 0.2s;
+  pointer-events: none;
+}
+.toast.on { opacity: 1; transform: none; }

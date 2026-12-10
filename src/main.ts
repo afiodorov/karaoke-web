@@ -14,7 +14,9 @@ import { isPhone, isTouch } from './device';
 import { Game, noteName, playerColour } from './game';
 import { reach, singable, spanOf } from './range';
 import type { Reach, Span, Voice } from './range';
-import { matches } from './search';
+import { languagesOf, matches } from './search';
+import { Room, qrSvg } from './room';
+import type { RoomItem } from './room';
 import { MANIFEST_VERSION } from './types';
 import type { Difficulty, Manifest, Playback, Settings, SongEntry, SongResult } from './types';
 
@@ -364,42 +366,84 @@ function showBest(song: SongEntry | null, record: ReturnType<typeof recordBest>)
 /* -------------------------------- queue -------------------------------- */
 
 /**
- * Who is singing next. In memory only, on purpose: the evening is its
- * lifetime, and a queue from last Saturday turning up on a Tuesday would be
- * worse than no queue at all.
+ * Who is singing next. Never saved: the evening is its lifetime, and a queue
+ * from last Saturday turning up on a Tuesday would be worse than no queue.
+ *
+ * With a room open (room.ts) the server holds it, so that phones can add to
+ * it; this array is then just the latest copy, replaced whole whenever the
+ * room says it changed. Without one it lives here, in the tab, as it always
+ * did.
  */
-const queue: SongEntry[] = [];
+interface Queued {
+  song: SongEntry;
+  /** Whoever queued it from their phone; null when it was queued here. */
+  by: string | null;
+  /** Its number in the room's queue, or null when there is no room. */
+  entry: number | null;
+}
+const queue: Queued[] = [];
+let room: Room | null = null;
+/** The highest entry seen, to tell a song just added from a phone. */
+let lastEntry = 0;
 
 function enqueue(song: SongEntry): void {
-  if (queue.some((queued) => queued.id === song.id)) {
+  if (queue.some((queued) => queued.song.id === song.id)) {
     game?.toast('already in the queue');
     element('preview-hint').textContent = isTouch
       ? 'already queued · tap it to sing it now'
       : 'already queued · Enter to sing it now';
     return;
   }
-  queue.push(song);
-  renderQueue();
-  renderGrid();
+  if (room) {
+    // The room answers with the new queue, which redraws everything.
+    void room.add(song.id).catch(() => game?.toast('could not reach the queue'));
+    return;
+  }
+  queue.push({ song, by: null, entry: null });
+  queueChanged();
 }
 
-function dequeue(id: string): void {
-  const at = queue.findIndex((song) => song.id === id);
+function dequeue(item: Queued): void {
+  if (room && item.entry !== null) {
+    void room.drop(item.entry).catch(() => game?.toast('could not reach the queue'));
+    return;
+  }
+  const at = queue.indexOf(item);
   if (at >= 0) queue.splice(at, 1);
-  renderQueue();
-  renderGrid();
+  queueChanged();
 }
 
 /** Take the next song off the queue and sing it. */
 function startNextUp(): void {
   const next = queue.shift();
   if (!next) return;
-  renderQueue();
-  renderGrid();
-  void startSong(next);
+  if (room && next.entry !== null) void room.take(next.entry).catch(() => {});
+  queueChanged();
+  void startSong(next.song);
 }
 
-function renderQueue(): void {
+/** The room's queue, as the server has it now. */
+function roomQueue(items: RoomItem[]): void {
+  const byId = new Map(songs.map((song) => [song.id, song]));
+  queue.length = 0;
+  for (const item of items) {
+    const song = byId.get(item.id);
+    if (song) queue.push({ song, by: item.by, entry: item.entry });
+  }
+  // Say so on the singing screen, where the strip cannot be seen.
+  const fresh = items.filter((item) => item.entry > lastEntry && item.by);
+  lastEntry = Math.max(lastEntry, ...items.map((item) => item.entry));
+  for (const item of fresh) game?.toast(`${item.by} queued ${item.title}`);
+  queueChanged(new Set(fresh.map((item) => item.entry)));
+}
+
+function queueChanged(fresh: Set<number> = new Set()): void {
+  renderQueue(fresh);
+  renderGrid();
+  if (element('result').classList.contains('active')) renderNextUp();
+}
+
+function renderQueue(fresh: Set<number> = new Set()): void {
   const strip = element('queue');
   strip.hidden = queue.length === 0;
   strip.textContent = '';
@@ -410,22 +454,64 @@ function renderQueue(): void {
   label.textContent = 'Up next';
   strip.append(label);
 
-  queue.forEach((song, index) => {
+  queue.forEach((item, index) => {
+    const { song } = item;
     const chip = document.createElement('span');
-    chip.className = 'queued';
+    chip.className = item.entry !== null && fresh.has(item.entry) ? 'queued fresh' : 'queued';
     const position = document.createElement('b');
     position.textContent = String(index + 1);
     const name = document.createElement('span');
     name.textContent = `${song.artist} — ${song.title}`;
+    chip.append(position, name);
+    if (item.by) {
+      const who = document.createElement('i');
+      who.className = 'queued-by';
+      who.textContent = item.by;
+      chip.append(who);
+    }
     const drop = document.createElement('button');
     drop.className = 'drop';
     drop.title = `Take ${song.title} out of the queue`;
     drop.setAttribute('aria-label', drop.title);
     drop.textContent = '×';
-    drop.addEventListener('click', () => dequeue(song.id));
-    chip.append(position, name, drop);
+    drop.addEventListener('click', () => dequeue(item));
+    chip.append(drop);
     strip.append(chip);
   });
+}
+
+/* --------------------------------- room --------------------------------- */
+
+/**
+ * Open this tab's room and show its QR code, so phones can add songs. Not on
+ * a phone: a phone singing on its own has no room to share. Quietly nothing
+ * when there is no room server.
+ */
+async function openRoom(): Promise<void> {
+  if (isPhone) return;
+  room = await Room.open(
+    (items, opened) => {
+      showRoom(opened);
+      roomQueue(items);
+    },
+    () => queue.map((item) => item.song.id),
+  );
+}
+
+let shownRoom = '';
+
+function showRoom(opened: Room): void {
+  if (shownRoom === opened.code) return;
+  shownRoom = opened.code;
+  const svg = qrSvg(opened.url);
+  const shortUrl = opened.url.replace(/^https?:\/\//, '');
+  for (const id of ['room-qr', 'room-dialog-qr', 'result-room-qr']) element(id).innerHTML = svg;
+  for (const id of ['room-code', 'room-dialog-code', 'result-room-code']) {
+    element(id).textContent = opened.code;
+  }
+  element('room-dialog-url').textContent = shortUrl;
+  element('room-badge').hidden = false;
+  element('result-room').hidden = false;
 }
 
 /* ------------------------------- browser ------------------------------- */
@@ -438,19 +524,6 @@ let shown: SongEntry[] = [];
 let selectedId: string | null = null;
 /** Its card, kept so moving the selection does not walk the whole grid. */
 let selectedCard: HTMLElement | null = null;
-
-/**
- * The languages a song counts as, as the chips spell them: "Russian
- * (romanized)" and "Russian" are one language, and a song tagged
- * "Spanish, English" belongs under both chips. The library writes these by
- * hand, so there is no list to match against — whatever is there, cleaned up.
- */
-function languagesOf(song: SongEntry): string[] {
-  return song.language
-    .split(',')
-    .map((name) => name.replace(/\(.*?\)/g, '').trim())
-    .filter((name) => name.length > 0);
-}
 
 /** Every language in the library, with how many songs are in it, most first. */
 function languageCounts(): { name: string; count: number }[] {
@@ -731,7 +804,7 @@ function songCard(song: SongEntry, index: number): HTMLButtonElement {
     tags.append(badge);
   }
 
-  const place = queue.findIndex((queued) => queued.id === song.id);
+  const place = queue.findIndex((queued) => queued.song.id === song.id);
   if (place >= 0) {
     const badge = document.createElement('span');
     badge.className = 'queued-at';
@@ -1937,26 +2010,39 @@ function showResult(results: SongResult[], stoppedEarly = false): void {
 
   // Whoever is next, if anybody is: the argument about whose turn it is was
   // settled when the song was queued, so the card can just say it.
+  showScreen('result');
+  renderNextUp();
+  // The person holding the microphone is three metres from the laptop:
+  // Enter has to do something.
+  (queue.length > 0 ? element('next-up') : element('to-list')).focus();
+}
+
+/** The result card's way on: whoever is next, if anybody is. Redrawn when a
+ *  phone adds a song while the card is up. */
+function renderNextUp(): void {
   const next = queue[0];
   const nextUp = element('next-up');
-  const again = element('again');
-  nextUp.hidden = next === undefined;
   const toList = element('to-list');
+  const wasHidden = nextUp.hidden;
+  // Read before hiding: a hidden button loses focus to the body.
+  const focused = document.activeElement;
+  nextUp.hidden = next === undefined;
   // Enter moves the evening on: to whoever is next, or back to the list.
   // It used to sing the same song again, which left Esc as the way out —
   // and in full screen Esc is the browser's, so it threw the room out of
   // full screen too (Safari cannot be asked otherwise). Again is R.
-  again.className = 'ghost';
+  element('again').className = 'ghost';
   toList.className = next === undefined ? 'primary' : 'ghost';
-  if (next) nextUp.textContent = `Next: ${next.artist} — ${next.title}`;
+  if (next) {
+    nextUp.textContent = `Next: ${next.song.artist} — ${next.song.title}${next.by ? ` · ${next.by}` : ''}`;
+  }
   element('result-keys').textContent = next
     ? 'Enter sings the next one · R sings this again · Backspace picks another song'
     : 'Enter picks another song · R sings it again';
-
-  showScreen('result');
-  // The person holding the microphone is three metres from the laptop:
-  // Enter has to do something.
-  (next ? nextUp : toList).focus();
+  // A song arriving from a phone while the card is up: Enter should now sing it.
+  const onCard = focused === toList || focused === nextUp || focused === document.body;
+  if (next && wasHidden && onCard) nextUp.focus();
+  if (!next && onCard) toList.focus();
 }
 
 /* -------------------------------- the take ------------------------------ */
@@ -3217,6 +3303,10 @@ async function main(): Promise<void> {
   renderVoice();
   renderQueue();
   renderGrid();
+  void openRoom();
+  element('room-badge').addEventListener('click', () => {
+    element<HTMLDialogElement>('room-dialog').showModal();
+  });
   void bindLibrary({
     songsChanged: reloadSongs,
     opening: stopPreview,

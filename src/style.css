@@ -625,3 +625,41 @@ body { touch-action: manipulation; }
   .breakdown { font-size: 13px; margin-bottom: 10px; border-spacing: 14px 1px; }
   .result-best { margin-bottom: 8px; }
 }
+
+/* ---------- room: phones add songs to the queue ---------- */
+/* QR codes stay black on white whatever the theme: that is what cameras read. */
+.qr { display: block; background: #fff; border-radius: 8px; line-height: 0; }
+.qr svg { width: 100%; height: 100%; display: block; }
+.room-badge {
+  display: inline-flex; align-items: center; gap: 10px;
+  padding: 5px 12px 5px 5px; text-align: left; line-height: 1.2;
+}
+.room-badge[hidden] { display: none; }
+.room-badge .qr { width: 64px; height: 64px; border-radius: 6px; }
+.room-text { font-size: 12px; color: var(--muted); }
+.room-text b, .result-room b {
+  display: block; margin-top: 3px; color: var(--accent);
+  font-size: 15px; letter-spacing: 0.12em; font-variant-numeric: tabular-nums;
+}
+.room-dialog { text-align: center; max-width: 520px; }
+.room-dialog .qr { width: min(360px, 70vw); height: min(360px, 70vw); margin: 0 auto 18px; padding: 6px; }
+.room-dialog p { margin: 0 0 8px; }
+.room-dialog b { color: var(--accent); }
+.room-code { letter-spacing: 0.12em; }
+.room-dialog menu { padding: 0; margin: 18px 0 0; }
+.result-room {
+  position: absolute; right: 32px; bottom: 32px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  color: var(--muted); font-size: 13px; text-align: center;
+}
+.result-room[hidden] { display: none; }
+.result-room .qr { width: 150px; height: 150px; }
+.result-room p { margin: 0; }
+/* A song a phone has just added says so for a moment. */
+.queued-by { color: var(--muted); font-size: 12px; font-style: normal; }
+.queued.fresh { animation: queued-fresh 2.4s ease-out; }
+@keyframes queued-fresh {
+  0%, 30% { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  100% { border-color: var(--line); box-shadow: none; }
+}
+html.phone .room-badge { display: none; }

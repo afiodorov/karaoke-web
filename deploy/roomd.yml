@@ -1,0 +1,24 @@
+# Rooms: phones in the room add songs to the TV's queue, for the family
+# karaoke site.
+#
+# Paste this service into the box's docker-compose.yml and add the room routes
+# from deploy/Caddyfile.sing to the Caddyfile. The code is mounted from
+# /srv/sing/roomd, pushed by deploy.sh, like gapd.
+#
+# It holds nothing on disk: rooms live in memory, and a restart closes every
+# room (the TV opens a new one by itself and shows its new code). It reads
+# songs.json for the song list guests pick from, and nothing else.
+
+  roomd:
+    image: python:3.13-alpine
+    restart: unless-stopped
+    # Nobody: it writes nothing, and reads only the world-readable manifest.
+    user: "65534:65534"
+    command: ["python3", "-s", "/app/roomd.py"]
+    environment:
+      MANIFEST: /manifest/songs.json
+      PORT: "8000"
+    volumes:
+      - /srv/sing/roomd:/app:ro
+      - /srv/sing/app:/manifest:ro
+    networks: [staging]

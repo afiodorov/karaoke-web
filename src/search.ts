@@ -36,3 +36,16 @@ function hasWords(text: string, part: string): boolean {
   const escaped = part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?:^|[^\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'u').test(text);
 }
+
+/**
+ * The languages a song counts as, as the chips spell them: "Russian
+ * (romanized)" and "Russian" are one language, and a song tagged
+ * "Spanish, English" belongs under both chips. The library writes these by
+ * hand, so there is no list to match against — whatever is there, cleaned up.
+ */
+export function languagesOf(song: { language: string }): string[] {
+  return song.language
+    .split(',')
+    .map((name) => name.replace(/\(.*?\)/g, '').trim())
+    .filter((name) => name.length > 0);
+}

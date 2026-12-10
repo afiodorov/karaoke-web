@@ -30,6 +30,12 @@
       <button id="open-library" class="ghost" hidden
         title="Find songs on USDB and add them to the library">Add songs<span id="library-badge" class="badge" hidden></span></button>
       <button id="open-settings" class="ghost">Settings</button>
+      <!-- Phones in the room add songs to the queue: scan, pick, done. -->
+      <button id="room-badge" class="room-badge" hidden
+        title="Add songs to the queue from a phone — click for a bigger code">
+        <span id="room-qr" class="qr" aria-hidden="true"></span>
+        <span class="room-text">Add songs<br>from your phone<b id="room-code"></b></span>
+      </button>
     </header>
     <div class="filters">
       <div id="languages" class="chips"></div>
@@ -139,6 +145,10 @@
     </div>
     <p id="result-keys" class="result-keys">Enter picks another song &middot; R sings it again</p>
   </div>
+  <div id="result-room" class="result-room" hidden>
+    <span id="result-room-qr" class="qr" aria-hidden="true"></span>
+    <p>Scan to add songs<b id="result-room-code"></b></p>
+  </div>
 </section>
 
 <dialog id="settings">
@@ -229,6 +239,18 @@
       <b>\</b> restores the chart. Corrections are saved per song.</small>
     </label>
     <button id="show-advanced" type="button" class="ghost phone-only">More settings…</button>
+    <menu><button value="close" class="primary">Done</button></menu>
+  </form>
+</dialog>
+
+<!-- The room's QR code, big enough to scan from the sofa. -->
+<dialog id="room-dialog" class="room-dialog">
+  <form method="dialog">
+    <h2>Add songs from your phone</h2>
+    <span id="room-dialog-qr" class="qr" aria-hidden="true"></span>
+    <p>Scan it with the camera, or open <b id="room-dialog-url"></b></p>
+    <p class="muted">Room code <b id="room-dialog-code" class="room-code"></b> &middot;
+    no sign-in needed. Songs added there join the queue here.</p>
     <menu><button value="close" class="primary">Done</button></menu>
   </form>
 </dialog>

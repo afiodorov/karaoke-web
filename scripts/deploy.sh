@@ -79,10 +79,15 @@ fi
 # it happens to exist or not.
 npm run build
 
-ssh "$HOST" "mkdir -p $REMOTE/app $REMOTE/songs $REMOTE/gapd $REMOTE/songd $REMOTE/songd-state $REMOTE/chart-backups"
+ssh "$HOST" "mkdir -p $REMOTE/app $REMOTE/songs $REMOTE/gapd $REMOTE/roomd $REMOTE/songd $REMOTE/songd-state $REMOTE/chart-backups"
 # The gap service. Two files, standard library only; the container mounts this
 # directory and runs gapd.py, so a deploy is how the service gets updated.
 rsync -av $DRY scripts/gapd.py scripts/fix_gap.py "$HOST:$REMOTE/gapd/"
+
+# Rooms, where phones add songs to the TV's queue: one file, standard library
+# only, the same way. The container needs a restart to pick it up:
+#   docker compose restart roomd
+rsync -av $DRY scripts/roomd.py "$HOST:$REMOTE/roomd/"
 
 # The song downloader, the same way: its container holds only the runtime
 # (deploy/songd/Dockerfile), and runs the code in this directory. The scanner

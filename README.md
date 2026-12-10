@@ -100,6 +100,26 @@ Enter moves the evening along instead of repeating the same song. The queue
 lives for as long as the tab does and is deliberately not saved: a queue from
 last Saturday turning up on a Tuesday is worse than no queue.
 
+**Phones add songs too.** The top bar carries a QR code and a six-letter room
+code — click it for a bigger one, and the score card shows it as well. Anyone
+in the room scans it and gets a page with the song list, a search and the
+language chips, and taps a song to put it in the queue: **no sign-in**, the
+code is the pass. They give a name once, and the queue strip says whose each
+song is; a song arriving mid-song is announced on screen ("Ana queued Halo").
+A phone can take back the songs it added, and only those; the TV can drop any
+song and is the only one that starts them. The phone page has the names only —
+the audio, video and covers stay behind the sign-in.
+
+The room belongs to the tab: a reload keeps it (and its code), a new tab or a
+new day gets a new one, and a room nobody has used for six hours closes. It
+lives in memory on the server (`scripts/roomd.py`), so a restart there closes
+every room; the TV opens a new one by itself, with a new code. Without roomd
+at all — plain `npm run dev` — there is no QR code and the queue is the tab's,
+as before. To try it locally:
+
+    MANIFEST=public/songs.json PORT=8790 python3 -I scripts/roomd.py
+    npm run dev          # then open the QR's link, /r/<code>, in another window
+
 Cards also say what they are: how long, whether there is a **video**, the range
 the chart asks for (`A2–D4`, so you can pick something you can reach),
 **duet (part 1)** where only half the words are this app's to sing, and the
@@ -423,7 +443,7 @@ change applies at once, mid-song, without restarting the track.
 ## Deploying
 
     ./scripts/deploy.sh                 # dry run
-    ./scripts/deploy.sh --go            # the app, gapd and songd
+    ./scripts/deploy.sh --go            # the app, gapd, roomd and songd
     ./scripts/deploy.sh --go --push-songs [--video]  # songs only this machine has
     ./scripts/deploy.sh --go --pull-songs            # the server's new songs, here
 
@@ -454,7 +474,10 @@ against the `.mp3`, which is what UltraStar does too.
     src/game.ts                 clock, media, canvas rendering
     src/main.ts                 song browser, previews, settings, screens
     src/library.ts              Add songs: USDB search and the download queue (admin only)
+    src/room.ts                 the TV's room: the queue on the server, and the QR code
+    remote.html, src/remote.ts  the phone page a QR code opens: pick songs for the TV's queue
     scripts/scan_songs.py       library -> public/songs.json (read only)
+    scripts/roomd.py            rooms on the server: the queue phones add to (in memory only)
     scripts/songd.py            the download queue on the server: download, fix, separate, time, publish
     scripts/usdb.py             USDB Syncer, headless: search and download one song
     scripts/timing.py           a chart's timing against its separated vocals

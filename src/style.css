@@ -637,7 +637,7 @@ body { touch-action: manipulation; }
 .room-badge[hidden] { display: none; }
 .room-badge .qr { width: 64px; height: 64px; border-radius: 6px; }
 .room-text { font-size: 12px; color: var(--muted); }
-.room-text b, .result-room b {
+.room-text b, .result-room b, .pause-room b {
   display: block; margin-top: 3px; color: var(--accent);
   font-size: 15px; letter-spacing: 0.12em; font-variant-numeric: tabular-nums;
 }
@@ -647,26 +647,17 @@ body { touch-action: manipulation; }
 .room-dialog b { color: var(--accent); }
 .room-code { letter-spacing: 0.12em; }
 .room-dialog menu { padding: 0; margin: 18px 0 0; }
-.result-room {
+.result-room, .pause-room {
   position: absolute; right: 32px; bottom: 32px;
   display: flex; flex-direction: column; align-items: center; gap: 8px;
   color: var(--muted); font-size: 13px; text-align: center;
 }
 .result-room[hidden], .pause-room[hidden] { display: none; }
-/* The same, over a paused song: above the canvas, clear of the key map. */
-.pause-room {
-  position: absolute; right: 32px; bottom: 40px; z-index: 3;
-  display: flex; flex-direction: column; align-items: center; gap: 8px;
-  color: var(--muted); font-size: 13px; text-align: center;
-}
-.pause-room .qr { width: 170px; height: 170px; }
-.pause-room p { margin: 0; }
-.pause-room b {
-  display: block; margin-top: 3px; color: var(--accent);
-  font-size: 15px; letter-spacing: 0.12em;
-}
+.result-room p, .pause-room p { margin: 0; }
 .result-room .qr { width: 150px; height: 150px; }
-.result-room p { margin: 0; }
+/* The same, over a paused song: above the canvas, clear of the key map. */
+.pause-room { bottom: 40px; z-index: 3; }
+.pause-room .qr { width: 170px; height: 170px; }
 /* A song a phone has just added says so for a moment. */
 .queued-by { color: var(--muted); font-size: 12px; font-style: normal; }
 .queued.fresh { animation: queued-fresh 2.4s ease-out; }

@@ -5,6 +5,7 @@
  * them. See scripts/roomd.py for what a guest may do.
  */
 import './remote.css';
+import type { RoomItem as Item } from './room';
 import { languagesOf, matches } from './search';
 
 interface Song {
@@ -17,19 +18,11 @@ interface Song {
   players: number;
 }
 
-interface Item {
-  entry: number;
-  id: string;
-  artist: string;
-  title: string;
-  by: string | null;
-  mine: boolean;
-}
-
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const CODE = new RegExp(`^[${ALPHABET}]{6}$`);
 const NAME_KEY = 'sing.guest.name';
 const ME_KEY = 'sing.guest.me';
+const ROOM_CLOSED = 'This room has closed. Scan the code on the TV again.';
 /** Enough rows to scroll through; past this, typing is quicker. */
 const MAX_ROWS = 400;
 
@@ -57,6 +50,8 @@ const myId = me();
 
 let songs: Song[] = [];
 let queue: Item[] = [];
+/** Queues the event stream has brought: see send(). */
+let streamed = 0;
 let term = '';
 const chosen = new Set<string>();
 
@@ -150,6 +145,7 @@ function setQueue(items: Item[]): void {
 }
 
 async function send(body: Record<string, unknown>): Promise<{ already?: boolean; place?: number } | null> {
+  const before = streamed;
   try {
     const response = await fetch(api, {
       method: 'POST',
@@ -157,7 +153,7 @@ async function send(body: Record<string, unknown>): Promise<{ already?: boolean;
       body: JSON.stringify({ me: myId, ...body }),
     });
     if (response.status === 404) {
-      closed('This room has closed. Scan the code on the TV again.');
+      closed(ROOM_CLOSED);
       return null;
     }
     if (!response.ok) {
@@ -165,7 +161,9 @@ async function send(body: Record<string, unknown>): Promise<{ already?: boolean;
       return null;
     }
     const answer = await response.json() as { queue: Item[]; already?: boolean; place?: number };
-    setQueue(answer.queue);
+    // What the stream brought meanwhile may be newer than the answer, and
+    // the stream catches up with the answer anyway.
+    if (streamed === before) setQueue(answer.queue);
     return answer;
   } catch {
     toast('No connection — try again.');
@@ -258,11 +256,12 @@ function listen(): void {
   events.onmessage = (event: MessageEvent<string>) => {
     try {
       setQueue((JSON.parse(event.data) as { queue: Item[] }).queue);
+      streamed += 1;
     } catch { /* the next one will do */ }
   };
   events.addEventListener('gone', () => {
     events.close();
-    closed('This room has closed. Scan the code on the TV again.');
+    closed(ROOM_CLOSED);
   });
   // A 404 on reconnecting: the server forgot the room (it restarted, and the
   // TV has a new code by now).

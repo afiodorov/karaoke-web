@@ -7,7 +7,7 @@
  * same QR code on the screen — while a new tab, or tomorrow, gets a new one.
  *
  * Without a server (`npm run dev` with no roomd, or roomd down) nothing here
- * throws: `openRoom` resolves to null and the queue stays in the tab, as it
+ * throws: `Room.open` resolves to null and the queue stays in the tab, as it
  * always did.
  */
 import qrcode from 'qrcode-generator';
@@ -19,6 +19,7 @@ export interface RoomItem {
   title: string;
   /** The name the guest gave, or null for a song queued on the TV itself. */
   by: string | null;
+  /** Added by the phone asking; always false for the TV, which owns them all. */
   mine?: boolean;
 }
 
@@ -40,6 +41,8 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 export class Room {
   private events: EventSource | null = null;
   private reopening = false;
+  /** How many times the listener has been told the queue: see change(). */
+  private told = 0;
 
   private constructor(
     public code: string,
@@ -92,9 +95,14 @@ export class Room {
         } catch { /* a song the server does not know: drop it */ }
       }
     }
-    this.listener(queue, this);
+    this.tell(queue);
     this.listen();
     return true;
+  }
+
+  private tell(queue: RoomItem[]): void {
+    this.told += 1;
+    this.listener(queue, this);
   }
 
   private listen(): void {
@@ -103,7 +111,7 @@ export class Room {
     this.events = events;
     events.onmessage = (event: MessageEvent<string>) => {
       try {
-        this.listener((JSON.parse(event.data) as { queue: RoomItem[] }).queue, this);
+        this.tell((JSON.parse(event.data) as { queue: RoomItem[] }).queue);
       } catch { /* a garbled message; the next one will do */ }
     };
     // The room closed under us, or the server answered 404 to a reconnect
@@ -121,7 +129,8 @@ export class Room {
     this.events = null;
     const attempt = (delay: number): void => {
       window.setTimeout(() => {
-        void this.connect().then((ok) => {
+        // A listener that threw is a failed attempt too, not the end of trying.
+        void this.connect().catch(() => false).then((ok) => {
           if (ok) this.reopening = false;
           else attempt(Math.min(delay * 2, 60_000));
         });
@@ -131,8 +140,14 @@ export class Room {
   }
 
   private async change(body: Record<string, unknown>): Promise<RoomItem[]> {
+    const told = this.told;
     const answer = await post<{ queue: RoomItem[] }>(this.code, { host: this.host, ...body });
-    this.listener(answer.queue, this);
+    // The answer is the queue as of this change. Whatever the stream said
+    // while it was on its way may be newer, and the stream is bound to catch
+    // up with the answer anyway (or the room is being opened again, which
+    // reads the queue afresh): so the answer counts only if nothing came in
+    // meanwhile, rather than overwrite something newer.
+    if (this.told === told) this.tell(answer.queue);
     return answer.queue;
   }
 

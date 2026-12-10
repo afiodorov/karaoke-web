@@ -130,7 +130,7 @@ function showScreen(name: string): void {
   }
   syncBackEntry();
   // A song starting is the end of any "not yet".
-  if (name === 'sing') autoHeld = false;
+  if (name === 'sing') auto.held = false;
   autoplay(true);
 }
 
@@ -430,18 +430,36 @@ function takeFromQueue(song: SongEntry): void {
   const at = queue.findIndex((queued) => queued.song.id === song.id);
   if (at < 0) return;
   const [item] = queue.splice(at, 1);
+  // Not worth a toast if the server missed it: its next word on the queue
+  // brings the song back, to be taken out by hand.
   if (room && item?.entry != null) void room.take(item.entry).catch(() => {});
   queueChanged();
 }
 
+/** The room's queue as last heard, to be read again when the song list grows. */
+let roomItems: RoomItem[] = [];
+/** Songs the room has queued that this tab's list lacked, each worth one reload. */
+const unknownIds = new Set<string>();
+
 /** The room's queue, as the server has it now. */
 function roomQueue(items: RoomItem[]): void {
+  roomItems = items;
   const byId = new Map(songs.map((song) => [song.id, song]));
   queue.length = 0;
+  let unknown = false;
   for (const item of items) {
     const song = byId.get(item.id);
-    if (song) queue.push({ song, by: item.by, entry: item.entry });
+    if (song) {
+      queue.push({ song, by: item.by, entry: item.entry });
+    } else if (!unknownIds.has(item.id)) {
+      unknownIds.add(item.id);
+      unknown = true;
+    }
   }
+  // The room knows a song this tab does not: the library has grown since the
+  // list was loaded, and a phone has queued one of the new ones. Left out,
+  // it would stay in the room's queue for good: on the phones, never sung.
+  if (unknown) void reloadSongs();
   // Say so on the singing screen, where the strip cannot be seen.
   const fresh = items.filter((item) => item.entry > lastEntry && item.by);
   lastEntry = Math.max(lastEntry, ...items.map((item) => item.entry));
@@ -449,13 +467,18 @@ function roomQueue(items: RoomItem[]): void {
   queueChanged(new Set(fresh.map((item) => item.entry)));
 }
 
+/** A queued song as the banner and the score card name it: whose, too. */
+function queuedLabel({ song, by }: Queued): string {
+  return `${song.artist} — ${song.title}${by ? ` · ${by}` : ''}`;
+}
+
 function queueChanged(fresh: Set<number> = new Set()): void {
   renderQueue(fresh);
   renderGrid();
   if (element('result').classList.contains('active')) renderNextUp();
   // Somebody new in the queue overrides "not yet": they want to sing.
-  if (queue.length > autoHeldAt) autoHeld = false;
-  autoHeldAt = queue.length;
+  if (queue.length > auto.heldAt) auto.held = false;
+  auto.heldAt = queue.length;
   autoplay();
 }
 
@@ -474,15 +497,21 @@ function queueChanged(fresh: Set<number> = new Set()): void {
  * starting a song that would sit there silent.
  */
 const AUTO_SECONDS = { browse: 10, result: 20 } as const;
-/** When the countdown runs out, in performance.now() time; 0 when none is running. */
-let autoDeadline = 0;
-let autoLength = 0;
-let autoTimer = 0;
-let autoHeld = false;
-let autoHeldAt = 0;
+const auto = {
+  /** When the countdown runs out, in performance.now() time; 0 when none is running. */
+  deadline: 0,
+  /** How long it is from the top, in ms, for the bar. */
+  length: 0,
+  /** The interval redrawing the banner; 0 when none. */
+  timer: 0,
+  /** "Not yet" was pressed. */
+  held: false,
+  /** The queue's length when last looked at: growing past it ends "not yet". */
+  heldAt: 0,
+};
 
 function autoScreen(): 'browse' | 'result' | null {
-  if (isPhone || queue.length === 0 || autoHeld || songStarting) return null;
+  if (isPhone || queue.length === 0 || auto.held || songsStarting > 0) return null;
   if (document.querySelector('dialog[open]')) return null;
   if (element('browse').classList.contains('active')) return 'browse';
   if (element('result').classList.contains('active')) return 'result';
@@ -499,35 +528,38 @@ function mayPlay(): boolean {
 function autoplay(restart = false): void {
   const where = autoScreen();
   if (where === null) {
-    autoDeadline = 0;
-    window.clearInterval(autoTimer);
-    autoTimer = 0;
-    element('autoplay').hidden = true;
+    stopCountdown();
     return;
   }
-  if (autoDeadline === 0 || restart) {
-    autoLength = AUTO_SECONDS[where] * 1000;
-    autoDeadline = performance.now() + autoLength;
+  if (auto.deadline === 0 || restart) {
+    auto.length = AUTO_SECONDS[where] * 1000;
+    auto.deadline = performance.now() + auto.length;
   }
-  if (!autoTimer) autoTimer = window.setInterval(autoTick, 250);
+  if (!auto.timer) auto.timer = window.setInterval(autoTick, 250);
   autoTick();
 }
 
+function stopCountdown(): void {
+  auto.deadline = 0;
+  window.clearInterval(auto.timer);
+  auto.timer = 0;
+  element('autoplay').hidden = true;
+}
+
+/** Redraw the banner, and start the song once the countdown has run out. */
 function autoTick(): void {
   const next = queue[0];
   if (!next || autoScreen() === null) {
-    autoplay();
+    stopCountdown();
     return;
   }
-  const left = autoDeadline - performance.now();
-  const banner = element('autoplay');
-  banner.hidden = false;
-  element('autoplay-song').textContent =
-    `${next.song.artist} — ${next.song.title}${next.by ? ` · ${next.by}` : ''}`;
+  const left = auto.deadline - performance.now();
+  element('autoplay').hidden = false;
+  element('autoplay-song').textContent = queuedLabel(next);
   const bar = element('autoplay-bar');
   if (left > 0) {
     element('autoplay-when').textContent = `starts in ${Math.ceil(left / 1000)}`;
-    bar.style.transform = `scaleX(${left / autoLength})`;
+    bar.style.transform = `scaleX(${left / auto.length})`;
     return;
   }
   if (!mayPlay()) {
@@ -536,17 +568,14 @@ function autoTick(): void {
     return;
   }
   // Time's up: put the countdown away first. startSong then holds it off
-  // (songStarting) until the song is on screen.
-  autoDeadline = 0;
-  window.clearInterval(autoTimer);
-  autoTimer = 0;
-  banner.hidden = true;
+  // (songsStarting) until the song is on screen.
+  stopCountdown();
   startNextUp();
 }
 
 function holdAutoplay(): void {
-  autoHeld = true;
-  autoHeldAt = queue.length;
+  auto.held = true;
+  auto.heldAt = queue.length;
   autoplay();
 }
 
@@ -602,7 +631,13 @@ async function openRoom(): Promise<void> {
   if (isPhone) return;
   room = await Room.open(
     (items, opened) => {
-      showRoom(opened);
+      if (shownRoom !== opened.code) {
+        showRoom(opened);
+        // A room's first queue is not news: it is the one carried over, or
+        // the one a reload found. And a new room numbers its entries from 1
+        // again, so what counted as new in the old one no longer applies.
+        lastEntry = Math.max(0, ...items.map((item) => item.entry));
+      }
       roomQueue(items);
     },
     () => queue.map((item) => item.song.id),
@@ -612,17 +647,13 @@ async function openRoom(): Promise<void> {
 let shownRoom = '';
 
 function showRoom(opened: Room): void {
-  if (shownRoom === opened.code) return;
   shownRoom = opened.code;
   const svg = qrSvg(opened.url);
-  const shortUrl = opened.url.replace(/^https?:\/\//, '');
-  for (const id of ['room-qr', 'room-dialog-qr', 'result-room-qr', 'pause-room-qr']) {
-    element(id).innerHTML = svg;
+  for (const where of ['room', 'room-dialog', 'result-room', 'pause-room']) {
+    element(`${where}-qr`).innerHTML = svg;
+    element(`${where}-code`).textContent = opened.code;
   }
-  for (const id of ['room-code', 'room-dialog-code', 'result-room-code', 'pause-room-code']) {
-    element(id).textContent = opened.code;
-  }
-  element('room-dialog-url').textContent = shortUrl;
+  element('room-dialog-url').textContent = opened.url.replace(/^https?:\/\//, '');
   element('room-badge').hidden = false;
   element('result-room').hidden = false;
 }
@@ -1656,16 +1687,18 @@ function showPreparing(song: SongEntry, what: string): void {
   element('preview-hint').textContent = what;
 }
 
-/** A song is loading: no countdown may start another one meanwhile. */
-let songStarting = false;
+/** Songs loading: no countdown may start another one meanwhile. A count, not
+ *  a flag: a song given up for a newer one finishes while the newer one is
+ *  still loading. */
+let songsStarting = 0;
 
 async function startSong(song: SongEntry): Promise<void> {
-  songStarting = true;
+  songsStarting += 1;
   autoplay();
   try {
     await loadAndStart(song);
   } finally {
-    songStarting = false;
+    songsStarting -= 1;
     autoplay();
   }
 }
@@ -2162,7 +2195,7 @@ function renderNextUp(): void {
   element('again').className = 'ghost';
   toList.className = next === undefined ? 'primary' : 'ghost';
   if (next) {
-    nextUp.textContent = `Next: ${next.song.artist} — ${next.song.title}${next.by ? ` · ${next.by}` : ''}`;
+    nextUp.textContent = `Next: ${queuedLabel(next)}`;
   }
   element('result-keys').textContent = next
     ? 'Enter sings the next one · R sings this again · Backspace picks another song'
@@ -3445,7 +3478,7 @@ async function main(): Promise<void> {
   // Someone at the keyboard or mouse is choosing: start the countdown again.
   for (const kind of ['keydown', 'pointerdown', 'wheel'] as const) {
     document.addEventListener(kind, () => {
-      if (autoDeadline !== 0) autoplay(true);
+      if (auto.deadline !== 0) autoplay(true);
     }, { capture: true, passive: true });
   }
   // Settings or Add songs open: no countdown behind them, and a fresh one after.
@@ -3475,7 +3508,8 @@ async function reloadSongs(): Promise<void> {
   }
   renderLanguages();
   renderVoice();
-  renderGrid();
+  if (room) roomQueue(roomItems);         // which redraws the grid
+  else renderGrid();
 }
 
 void main().catch((error: unknown) => {

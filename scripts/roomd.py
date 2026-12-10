@@ -133,7 +133,7 @@ def sweep():
         time.sleep(60)
         now = time.monotonic()
         with lock:
-            for code, room in list(rooms.items()):
+            for room in list(rooms.values()):
                 if room.watchers == 0 and now - room.touched > IDLE:
                     close(room)
             for address, stamps in list(misses.items()):
@@ -151,11 +151,23 @@ def close(room):
     room.changed.notify_all()
 
 
+def is_host(room, host):
+    """Whether `host` is the room's host key. Compared as bytes: compare_digest
+    raises on a str that is not ASCII, and `host` is whatever was sent."""
+    return isinstance(host, str) and secrets.compare_digest(room.host.encode(), host.encode())
+
+
+def tv_room(code, host):
+    """Under the lock. The room with this code, if `host` is its key; else None."""
+    room = rooms.get(code) if isinstance(code, str) else None
+    return room if room is not None and is_host(room, host) else None
+
+
 def open_room(code, host):
     """The TV's room: the one it had, if it still exists, or a new one."""
     with lock:
-        room = rooms.get(code or '')
-        if room and host and secrets.compare_digest(room.host, host):
+        room = tv_room(code, host)
+        if room is not None:
             room.touch()
             return room
         if len(rooms) >= MAX_ROOMS:
@@ -171,14 +183,19 @@ def open_room(code, host):
         return room
 
 
-def find(code, address):
-    """The room with this code, or None — counting misses against the address."""
+class Throttled(Exception):
+    """This address has guessed wrong too often lately."""
+
+
+def guest_room(code, address):
+    """The room with this code, or None, counting misses against the address;
+    Throttled when it has missed too often to be told either way."""
     now = time.monotonic()
     with lock:
         stamps = [t for t in misses.get(address, []) if now - t < MISS_WINDOW]
         if len(stamps) >= MISSES_ALLOWED:
             misses[address] = stamps
-            return 'throttled'
+            raise Throttled
         room = rooms.get(code) if CODE.match(code or '') else None
         if room is None:
             stamps.append(now)
@@ -188,7 +205,7 @@ def find(code, address):
 
 def add(room, song_id, by, me):
     """Under the lock. The queued item, and whether it was already there."""
-    song = songs()['by_id'].get(song_id)
+    song = songs()['by_id'].get(song_id) if isinstance(song_id, str) else None
     if song is None:
         return None, False
     for item in room.queue:
@@ -228,6 +245,11 @@ def clean_me(value):
 
 # ------------------------------- the server ------------------------------
 
+NOT_FOUND = {'error': 'not found'}
+NO_ROOM = {'error': 'no such room'}
+BAD_REQUEST = {'error': 'bad request'}
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
@@ -242,8 +264,8 @@ class Handler(BaseHTTPRequestHandler):
     def address(self):
         return self.headers.get('X-Real-IP') or self.client_address[0]
 
-    def reply(self, status, body=None):
-        data = json.dumps(body if body is not None else {}).encode()
+    def reply(self, status, body):
+        data = json.dumps(body).encode()
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(data)))
@@ -252,7 +274,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def body(self):
-        length = int(self.headers.get('Content-Length') or 0)
+        try:
+            length = int(self.headers.get('Content-Length') or 0)
+        except ValueError:
+            return None
         if length <= 0 or length > MAX_BODY:
             return None
         try:
@@ -276,6 +301,23 @@ class Handler(BaseHTTPRequestHandler):
         code = parts[3] if len(parts) > 3 else ''
         rest = '/'.join(parts[4:])
         return kind, code, rest, parse_qs(url.query)
+
+    def room(self, kind, code, host):
+        """The room this caller may use, or None once the error has been sent.
+        The TV proves the room is its own with the host key; a guest needs only
+        the code, and pays for a wrong one."""
+        if kind == 'tv':
+            with lock:
+                room = tv_room(code, host)
+        else:
+            try:
+                room = guest_room(code, self.address())
+            except Throttled:
+                self.reply(429, {'error': 'too many wrong codes; wait a few minutes'})
+                return None
+        if room is None:
+            self.reply(404, NO_ROOM)
+        return room
 
     def events(self, room, me=None):
         """Stream the queue whenever it changes, until the room closes or the client goes."""
@@ -317,30 +359,24 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):                      # noqa: N802
         route = self.route()
         if route is None:
-            return self.reply(404, {'error': 'not found'})
+            return self.reply(404, NOT_FOUND)
         kind, code, rest, query = route
+        if kind == 'tv' and rest != 'events':
+            return self.reply(404, NOT_FOUND)
 
-        if kind == 'tv':
-            if rest != 'events':
-                return self.reply(404, {'error': 'not found'})
-            host = (query.get('host') or [''])[0]
-            with lock:
-                room = rooms.get(code)
-                allowed = room is not None and secrets.compare_digest(room.host, host)
-            if not allowed:
-                return self.reply(404, {'error': 'no such room'})
-            return self.events(room)
+        def first(name):
+            return (query.get(name) or [''])[0]
 
-        room = find(code, self.address())
-        if room == 'throttled':
-            return self.reply(429, {'error': 'too many wrong codes; wait a few minutes'})
+        room = self.room(kind, code, first('host'))
         if room is None:
-            return self.reply(404, {'error': 'no such room'})
-        me = clean_me((query.get('me') or [''])[0])
+            return None
+        if kind == 'tv':
+            return self.events(room)
+        me = clean_me(first('me'))
         if rest == 'events':
             return self.events(room, me)
         if rest:
-            return self.reply(404, {'error': 'not found'})
+            return self.reply(404, NOT_FOUND)
         with lock:
             room.touch()
             queue = room.view(me)
@@ -349,11 +385,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):                     # noqa: N802
         route = self.route()
         if route is None:
-            return self.reply(404, {'error': 'not found'})
+            return self.reply(404, NOT_FOUND)
         kind, code, rest, _query = route
         body = self.body()
         if body is None:
-            return self.reply(400, {'error': 'bad request'})
+            return self.reply(400, BAD_REQUEST)
 
         if kind == 'tv' and code == 'open' and not rest:
             room = open_room(body.get('code'), body.get('host'))
@@ -364,25 +400,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, answer)
 
         if rest:
-            return self.reply(404, {'error': 'not found'})
-
-        if kind == 'tv':
-            with lock:
-                room = rooms.get(code)
-                allowed = room is not None and secrets.compare_digest(
-                    room.host, str(body.get('host', '')))
-            if not allowed:
-                return self.reply(404, {'error': 'no such room'})
-            me = None
-        else:
-            room = find(code, self.address())
-            if room == 'throttled':
-                return self.reply(429, {'error': 'too many wrong codes; wait a few minutes'})
-            if room is None:
-                return self.reply(404, {'error': 'no such room'})
+            return self.reply(404, NOT_FOUND)
+        room = self.room(kind, code, body.get('host'))
+        if room is None:
+            return None
+        me = None                          # the TV
+        if kind == 'guest':
             me = clean_me(body.get('me'))
             if not me:
-                return self.reply(400, {'error': 'bad request'})
+                return self.reply(400, BAD_REQUEST)
 
         status, answer = self.change(room, body, me)
         return self.reply(status, answer)
@@ -392,7 +418,7 @@ class Handler(BaseHTTPRequestHandler):
         op = body.get('op')
         with lock:
             if room.closed:
-                return 404, {'error': 'no such room'}
+                return 404, NO_ROOM
             if op == 'add':
                 item, already = add(room, body.get('id'), clean_name(body.get('name')), me or '')
                 if item is None:
@@ -403,10 +429,10 @@ class Handler(BaseHTTPRequestHandler):
             if op == 'drop' or (op == 'take' and me is None):
                 entry = body.get('entry')
                 if not isinstance(entry, int) or isinstance(entry, bool):
-                    return 400, {'error': 'bad request'}
+                    return 400, BAD_REQUEST
                 removed = remove(room, entry, me)
                 return 200, {'removed': removed, 'queue': room.view(me)}
-        return 400, {'error': 'bad request'}
+        return 400, BAD_REQUEST
 
 
 def main():

@@ -1067,13 +1067,14 @@ function nothingFound(): HTMLElement {
 
 const ORDER_KEY = 'sing.order.v1';
 
-/** How the list is laid out: shuffled or A–Z, and grouped by artist or not. */
-const order: { shuffle: boolean; byArtist: boolean } = (() => {
+/** How the list is laid out: shuffled, A–Z or Z–A, and grouped by artist
+ *  or not. */
+const order: { shuffle: boolean; reverse: boolean; byArtist: boolean } = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem(ORDER_KEY) ?? '{}') as Record<string, unknown>;
-    return { shuffle: saved.shuffle === true, byArtist: saved.byArtist === true };
+    return { shuffle: saved.shuffle === true, reverse: saved.reverse === true, byArtist: saved.byArtist === true };
   } catch {
-    return { shuffle: false, byArtist: false };
+    return { shuffle: false, reverse: false, byArtist: false };
   }
 })();
 
@@ -1121,7 +1122,9 @@ function artistCounts(list: SongEntry[]): Map<string, number> {
  * Grouped, an artist with one song here would be a heading over a lone card —
  * most of this library — so those all go together at the end.
  */
-function ordered(list: SongEntry[]): SongEntry[] {
+function ordered(songsIn: SongEntry[]): SongEntry[] {
+  const backwards = !order.shuffle && order.reverse;
+  const list = backwards ? [...songsIn].reverse() : songsIn;
   if (!order.byArtist) {
     return order.shuffle ? [...list].sort((a, b) => rankOf(a.id) - rankOf(b.id)) : list;
   }
@@ -1132,7 +1135,8 @@ function ordered(list: SongEntry[]): SongEntry[] {
     if (lone !== 0) return lone;
     const [ka, kb] = [artistKey(a), artistKey(b)];
     if (!solo(a) && ka !== kb) {
-      return order.shuffle ? rankOf(`artist:${ka}`) - rankOf(`artist:${kb}`) : ka.localeCompare(kb);
+      if (order.shuffle) return rankOf(`artist:${ka}`) - rankOf(`artist:${kb}`);
+      return backwards ? kb.localeCompare(ka) : ka.localeCompare(kb);
     }
     return order.shuffle ? rankOf(a.id) - rankOf(b.id) : 0;
   });
@@ -1171,8 +1175,11 @@ function othersHead(count: number): HTMLElement {
 }
 
 function renderOrder(): void {
-  element('order-az').setAttribute('aria-pressed', String(!order.shuffle));
-  element('order-az').classList.toggle('on', !order.shuffle);
+  const az = element('order-az');
+  az.setAttribute('aria-pressed', String(!order.shuffle));
+  az.classList.toggle('on', !order.shuffle);
+  az.textContent = order.reverse ? 'Z–A' : 'A–Z';
+  az.title = order.shuffle ? 'In order' : order.reverse ? 'Z to A — press for A to Z' : 'A to Z — press for Z to A';
   element('order-shuffle').setAttribute('aria-pressed', String(order.shuffle));
   element('order-shuffle').classList.toggle('on', order.shuffle);
   element('order-artist').setAttribute('aria-pressed', String(order.byArtist));
@@ -1185,8 +1192,10 @@ function bindOrder(): void {
       localStorage.setItem(ORDER_KEY, JSON.stringify(order));
     } catch { /* a full or disabled store: it lasts this visit */ }
   };
+  // From Shuffle, back into order; already in order, the other way round.
   element('order-az').addEventListener('click', () => {
-    order.shuffle = false;
+    if (order.shuffle) order.shuffle = false;
+    else order.reverse = !order.reverse;
     save();
     renderOrder();
     renderGrid();

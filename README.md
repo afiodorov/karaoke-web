@@ -52,7 +52,7 @@ that sings in two languages wants; **All** clears them. A song tagged
 `Spanish, English` appears under both, and `Russian (romanized)` sits under
 plain Russian.
 
-**Order.** **A–Z** lists by artist and title; **Shuffle** mixes the list up,
+**Order.** **A–Z** lists by artist and title, and pressed again turns it Z–A; **Shuffle** mixes the list up,
 and pressed again deals a new mix (the mix holds while you search and filter).
 **By artist** puts each artist with two or more songs under a heading,
 "feat." partners folded in, and the artists with one song each together at

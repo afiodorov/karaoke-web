@@ -82,12 +82,11 @@ Then let the arrow keys do the choosing:
 |---|---|
 | &larr; &uarr; &rarr; &darr; | move along the covers. Whatever you land on starts playing quietly behind the list — the track from where the singing starts, with its music video if it has one |
 | Enter | sing the song you have landed on |
-| Space | hush the previews, or turn them back on. It sticks, so a quiet hunt stays quiet |
 | Shift+M | the **no-vocals** button: hear the preview without the vocals, and sing it that way |
 | Shift+R | the **&asymp;** button: show the songs that fit inside this one's range, and again to come back |
 | Home / End | the first or last song in the list |
 | Esc | put the preview away |
-| Backspace | with a song preselected: put the preview away and go to the search box (works in full screen, where Esc does not); after that it deletes a letter |
+| Backspace | with a song preselected: stop the preview (works in full screen, where Esc does not); otherwise go to the search box and take a letter off |
 | &darr; / Enter | from the search box, straight into the list |
 
 The mouse works the same way: **one click preselects** a song and starts it

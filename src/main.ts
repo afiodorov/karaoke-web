@@ -1249,8 +1249,6 @@ function closePreviewMix(): void {
   previewMix?.close();
   previewMix = null;
 }
-/** Somebody has asked for quiet: keep preselecting, but play nothing. */
-let hushed = false;
 /** How the last preselection was made, so the bar can say "Enter" to someone
  *  on the keys and "click again" to someone with a mouse. */
 let lastPick: 'key' | 'click' = 'key';
@@ -1370,7 +1368,6 @@ function startSelected(): void {
 function schedulePreview(song: SongEntry): void {
   stopPreview();
   showPreviewBar(song);
-  if (hushed) return;
   previewTimer = setTimeout(() => void startPreview(song), PREVIEW_DELAY_MS);
 }
 
@@ -1392,14 +1389,13 @@ function previewStart(song: SongEntry): number {
 function showPreviewBar(song: SongEntry, hint?: string): void {
   const bar = element('preview-bar');
   bar.hidden = false;
-  bar.classList.toggle('hushed', hushed);
+  bar.classList.remove('hushed');
   element('preview-song').textContent = `${song.artist} — ${song.title}`;
   showVocalsButton('preview-vocals', song, vocalsFor(song));
   showRangeButton(song);
   const sing = lastPick === 'click' ? 'Click it again to sing' : 'Enter to sing';
   element('preview-hint').textContent = hint
-    ?? (isTouch ? 'Tap it again to sing'
-      : `${sing} · ${hushed ? 'Space to hear it' : 'Space to hush'}`);
+    ?? (isTouch ? 'Tap it again to sing' : `${sing} · Backspace to stop`);
 }
 
 /**
@@ -1537,23 +1533,6 @@ function fadeIn(audio: { volume: number }, token: number): void {
   }, step);
 }
 
-/**
- * Quiet, or sound again. It sticks: somebody who wants to pick a song in
- * silence should not have the music come back at the next arrow key, and
- * somebody who wants to hear the songs should not have to ask twice.
- */
-function togglePreview(): void {
-  const song = shown[selectedIndex()];
-  if (!song) return;                 // nothing preselected: nothing to hush
-  hushed = !hushed;
-  if (hushed) {
-    stopPreview();
-    showPreviewBar(song);
-  } else {
-    schedulePreview(song);
-  }
-}
-
 function stopPreview(): void {
   previewToken += 1;
   previewing = null;
@@ -1623,14 +1602,13 @@ function browseKey(event: KeyboardEvent): boolean {
   // From nowhere, any arrow lands on the first song rather than guessing.
   const nudge = (step: number): boolean => jump(at < 0 ? 0 : at + step);
 
-  // Backspace with a song preselected lets it go first — the preview stops —
-  // and lands in the search box; the next one takes a letter off. It is Esc's
-  // job too, but full screen keeps Esc for itself, and Backspace never is.
+  // Backspace with a song preselected only lets it go — the preview stops;
+  // the next one goes to the search box, below. Esc does the same, but full
+  // screen keeps Esc for itself, and Backspace never is.
   if (event.key === 'Backspace' && selectedId !== null
     && (!isTyping(event.target) || event.target === element('search'))) {
     event.preventDefault();
     clearSelection();
-    element<HTMLInputElement>('search').focus();
     return true;
   }
 
@@ -1655,7 +1633,7 @@ function browseKey(event: KeyboardEvent): boolean {
   // Settings and "f" went full screen, so typing a name from the grid was
   // impossible and reaching the search box meant the mouse. Those two keep
   // their jobs behind Shift on this screen; everywhere else they are as they
-  // were. Space is not a character here — it hushes the preview.
+  // were. Space is not a character here: on a focused card it would sing it.
   if (event.key === '/' || (event.key.length === 1 && event.key !== ' '
     && !(event.shiftKey && (event.key === 'S' || event.key === 'F' || event.key === 'M'
       || event.key === 'R')))) {
@@ -1711,11 +1689,10 @@ function browseKey(event: KeyboardEvent): boolean {
     }
     case ' ':
       // A card has the focus almost every time this is pressed, and Space on a
-      // focused button would launch the song. Here it means "quiet down".
+      // focused button would launch the song: here it does nothing.
       if (event.target instanceof HTMLButtonElement
         && !(event.target as HTMLElement).classList.contains('card')) return false;
       event.preventDefault();
-      togglePreview();
       return true;
     case 'M':
       // Shift+M: plain m is a letter, and goes to the search box.
@@ -2311,9 +2288,9 @@ async function togglePreviewVocals(): Promise<void> {
   vocalsChoice = { id: song.id, level };
   showVocalsButton('preview-vocals', song, level);
 
-  // Hushed, or still waiting for the arrows to settle: the preview picks the
-  // right version up when it starts.
-  if (hushed || previewing !== song || previewTimer !== null) return;
+  // Still waiting for the arrows to settle: the preview picks the right
+  // version up when it starts.
+  if (previewing !== song || previewTimer !== null) return;
   const audio = element<HTMLAudioElement>('preview-audio');
   const from = previewMix ? previewMix.currentTime : audio.currentTime;
   // Into or out of the mixer, or still loading: start the preview over from

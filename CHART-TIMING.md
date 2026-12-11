@@ -77,6 +77,26 @@ La gota fría (+0.16 s). All re-measure within 0.02 s.
 A step, not a drift, so no GAP value fixes both halves — the chart looks written
 against a different edit of the song. Needs an ear and the tuning keys.
 
+## Errors past ±2 s (2026-12-11)
+
+Two songs added from USDB showed the whole-song search's blind spot. It looks
+±2 s either way, so a chart further off than that comes back as some weaker
+lag inside the range, and the 30 s windows, searched ±2 s around *that*, either
+all agree somewhere else or look like drift:
+
+- **Paramore, "Ignorance"**: whole-song lag +0.88 s (σ 3.2, "unsure"), seven
+  windows +2.08…+2.30 s. The singing starts at 25.0 s, the chart had 22.78 s.
+  Set +2180 ms.
+- **Paramore, "Pressure"**: windows −0.96, −0.56, −2.92 ("drift"), far search
+  −3.92 s. Every 20 s section, searched to −4.5 s, agrees on −3.90/−3.95; the
+  singing starts at 13.7 s, the chart had 17.83 s. Set −3920 ms.
+
+`timing.py` now takes a second look in both cases. Windows that agree with each
+other but not with the whole-song lag recentre the search on them (Ignorance
+then measures +2.16 s at σ 4.5); and windows that agree around the far lag turn
+"drift" into a suggestion of it. Neither is written without a person: a repeat
+can fool both, as it once did with "Too Good At Goodbyes".
+
 ## What the method cannot tell you
 
 - **63 of 137 songs are inconclusive** — not wrong, just lacking the onset

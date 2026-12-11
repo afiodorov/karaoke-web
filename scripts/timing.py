@@ -47,6 +47,7 @@ SUGGEST_SIGMA = 3.5
 EDGE = 0.25        # a best lag this close to the end of its search is no peak
 FAR_BETTER = 1.25  # a far lag must correlate this much better to be mentioned
 NEGLIGIBLE = 0.08
+DRIFT = 0.3        # windows further apart than this disagree: BPM, not GAP
 
 
 def read_text(path):
@@ -138,11 +139,11 @@ def curves(notes, frames, shift=0.0):
     return mask, pulse
 
 
-def best_of(env_z, onset_z, mask_z, pulse_z, span):
+def best_of(env_z, onset_z, mask_z, pulse_z, span, centre=0):
     """Loudness against held notes, or onsets against note starts: whichever
     locks on more convincingly."""
-    by_energy = correlate(env_z, mask_z, 0, span)
-    by_onset = correlate(onset_z, pulse_z, 0, span)
+    by_energy = correlate(env_z, mask_z, centre, span)
+    by_onset = correlate(onset_z, pulse_z, centre, span)
     return by_onset if by_onset[1] >= by_energy[1] else by_energy
 
 
@@ -163,8 +164,49 @@ def measure(env, notes, shift=0.0):
     if mask.sum() < frames * 0.03:
         raise ValueError('the chart covers almost none of the audio')
     env_z, onset_z, mask_z, pulse_z = z(env), z(onsets(env)), z(mask), z(pulse)
-    lag, sigma, score = best_of(env_z, onset_z, mask_z, pulse_z, int(WINDOW_SEARCH / FRAME))
+    wspan = int(WINDOW_SEARCH / FRAME)
+    centre = 0
+    lag, sigma, score = best_of(env_z, onset_z, mask_z, pulse_z, wspan)
+    windows = window_lags(env_z, mask, lag)
 
+    # A second look. The whole-song search stops at ±2 s, so an error just
+    # past that ("Ignorance": 2.2 s) comes back as some weaker lag inside it
+    # (0.88 s) — while the windows, which search ±2 s around that, all land
+    # on the real one. When enough of them agree, search again around them.
+    lags = sorted(w for _, w in windows)
+    if len(lags) >= FIX_WINDOWS and lags[-1] - lags[0] <= DRIFT:
+        median = lags[len(lags) // 2]
+        if abs(median - lag * FRAME) > FIX_AGREE:
+            centre = int(round(median / FRAME))
+            lag, sigma, score = best_of(env_z, onset_z, mask_z, pulse_z, wspan, centre)
+            windows = window_lags(env_z, mask, lag)
+
+    result = {'lag': round(lag * FRAME, 3), 'sigma': round(sigma, 2), 'windows': windows,
+              'far': None}
+    if centre:
+        result['recentred'] = round(centre * FRAME, 3)
+    far_lag, _, far_score = best_of(env_z, onset_z, mask_z, pulse_z, int(SEARCH / FRAME))
+    if (abs(far_lag - lag) * FRAME > WINDOW_SEARCH and far_score > score * FAR_BETTER
+            and abs(far_lag) * FRAME < SEARCH - EDGE):
+        result['far'] = round(far_lag * FRAME, 2)
+        # Whether the windows, searched around the far lag, agree on it. A
+        # repeat can fool this too — the chorus trap above — so all it can
+        # earn is a suggestion, but a useful one: "Pressure" is 3.9 s late,
+        # and around the near lag its windows look like drift.
+        far_windows = window_lags(env_z, mask, far_lag)
+        fars = sorted(w for _, w in far_windows)
+        if len(fars) >= FIX_WINDOWS and fars[-1] - fars[0] <= DRIFT:
+            result['farWindows'] = far_windows
+    # A best lag at the very end of the range is not a peak, just the slope of
+    # one outside it.
+    result['edge'] = abs(lag - centre) * FRAME >= WINDOW_SEARCH - EDGE
+    return result
+
+
+def window_lags(env_z, mask, lag):
+    """The lag in each 30 s window the chart sings in, searched ±2 s around
+    `lag` (frames), as (window start, lag) in seconds; only confident ones."""
+    frames = len(env_z)
     w, wspan, windows = int(WINDOW / FRAME), int(WINDOW_SEARCH / FRAME), []
     for start in range(0, max(1, frames - w), w):
         sub = mask[start:start + w]
@@ -177,17 +219,7 @@ def measure(env, notes, shift=0.0):
         found, s2, _ = correlate(seg, z(sub), start - lo + lag, wspan)
         if s2 >= MIN_SIGMA:
             windows.append((round(start * FRAME, 1), round((found - (start - lo)) * FRAME, 3)))
-
-    result = {'lag': round(lag * FRAME, 3), 'sigma': round(sigma, 2), 'windows': windows,
-              'far': None}
-    far_lag, _, far_score = best_of(env_z, onset_z, mask_z, pulse_z, int(SEARCH / FRAME))
-    if (abs(far_lag - lag) * FRAME > WINDOW_SEARCH and far_score > score * FAR_BETTER
-            and abs(far_lag) * FRAME < SEARCH - EDGE):
-        result['far'] = round(far_lag * FRAME, 2)
-    # A best lag at the very end of the range is not a peak, just the slope of
-    # one outside it.
-    result['edge'] = abs(lag) * FRAME >= WINDOW_SEARCH - EDGE
-    return result
+    return windows
 
 
 def verdict(result):
@@ -202,19 +234,26 @@ def verdict(result):
       drift    the windows disagree by more than 0.3 s: a BPM error or a
                different edit, which no GAP can fix
       suggest  a plausible lag (or a far one, see measure), for a person to
-               try with one press
+               try with one press; also what windows agree on when the
+               whole-song search could not reach it
       unsure   nothing to go on
     """
     lag, sigma, windows, far = result['lag'], result['sigma'], result['windows'], result['far']
     lags = sorted(w for _, w in windows)
     median = lags[len(lags) // 2] if lags else lag
-    if len(lags) >= 2 and lags[-1] - lags[0] > 0.3:
-        return 'drift', lag
+    fars = sorted(w for _, w in result.get('farWindows') or [])
+    if len(lags) >= 2 and lags[-1] - lags[0] > DRIFT:
+        # Drift around the near lag, agreement around the far one: the chart
+        # is simply further off than the near search reaches.
+        return ('suggest', fars[len(fars) // 2]) if fars else ('drift', lag)
     if result['edge'] and far is None:
         return 'unsure', lag
     if (not result['edge'] and sigma >= FIX_SIGMA and len(lags) >= FIX_WINDOWS and far is None
             and all(abs(w - median) <= FIX_AGREE and abs(w - lag) <= FIX_AGREE for w in lags)):
-        return ('fix', median) if abs(median) >= NEGLIGIBLE else ('ok', 0.0)
+        if abs(median) < NEGLIGIBLE:
+            return 'ok', 0.0
+        # Found only on the second look: a person presses it.
+        return ('suggest' if result.get('recentred') else 'fix'), median
     if far is not None:
         return 'suggest', far
     if sigma >= SUGGEST_SIGMA:

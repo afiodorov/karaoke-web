@@ -292,6 +292,8 @@ def step_timing(queue, job, folder, vocals):
     except (ValueError, subprocess.SubprocessError) as exc:
         return {'verdict': 'unsure', 'shift': 0, 'why': str(exc)[:200], 'applied': False}
     result['windows'] = len(result['windows'])
+    if 'farWindows' in result:
+        result['farWindows'] = len(result['farWindows'])
     result['applied'] = False
     if result['verdict'] == 'fix':
         data = open(chart, 'rb').read()

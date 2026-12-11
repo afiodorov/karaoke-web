@@ -45,12 +45,13 @@ could play it. It skips itself when there is no library.
 
 ## Picking a song
 
-Search by artist, title or language, or tap the **language chips** above the
-list — English, Spanish, Portuguese and whatever else the library holds, with
+Search by artist, title or language, or tap **Language**, last in the row
+above the list, for the **language chips** — English, Spanish, Portuguese and whatever else the library holds, with
 the number of songs in each. Several can be on at once, which is what a room
 that sings in two languages wants; **All** clears them. A song tagged
 `Spanish, English` appears under both, and `Russian (romanized)` sits under
-plain Russian.
+plain Russian. Folded away again (a tap anywhere else, or **All**), the chip
+says what is chosen: "Spanish", "Spanish +1".
 
 **Order.** **A–Z** lists by artist and title, and pressed again turns it Z–A; **Shuffle** mixes the list up,
 and pressed again deals a new mix (the mix holds while you search and filter).

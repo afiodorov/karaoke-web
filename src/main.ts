@@ -757,6 +757,17 @@ function chip(label: string, on: boolean, count: number | null): HTMLButtonEleme
   return button;
 }
 
+/** Whether the language chips are out. Folded away they are one chip that
+ *  says what is chosen: picked once in a while, not worth a screenful. */
+let languagesOpen = false;
+
+/** What the folded chip says: "Language", or what is chosen. */
+function languageSummary(): string {
+  const chosen = [...chosenLanguages];
+  if (chosen.length === 0) return 'Language';
+  return chosen.length === 1 ? chosen[0] ?? '' : `${chosen[0]} +${chosen.length - 1}`;
+}
+
 function renderLanguages(): void {
   const row = element('languages');
   row.textContent = '';
@@ -764,9 +775,23 @@ function renderLanguages(): void {
   // One language in the whole library: there is nothing to choose between.
   if (languages.length < 2) return;
 
+  const toggle = chip(`${languageSummary()} ${languagesOpen ? '▴' : '▾'}`, chosenLanguages.size > 0, null);
+  toggle.classList.add('lang-toggle');
+  toggle.removeAttribute('aria-pressed');
+  toggle.removeAttribute('aria-pressed');
+  toggle.setAttribute('aria-expanded', String(languagesOpen));
+  toggle.addEventListener('click', () => {
+    languagesOpen = !languagesOpen;
+    renderLanguages();
+  });
+  row.append(toggle);
+  if (!languagesOpen) return;
+
+  // "All" is a choice made, so it folds them away again.
   const all = chip('All', chosenLanguages.size === 0, null);
   all.addEventListener('click', () => {
     chosenLanguages.clear();
+    languagesOpen = false;
     renderLanguages();
     renderGrid();
   });
@@ -3560,6 +3585,13 @@ function isTyping(target: EventTarget | null): boolean {
 async function main(): Promise<void> {
   bindSettings();
   bindOrder();
+  // Tapping anywhere else folds the language chips away.
+  document.addEventListener('pointerdown', (event) => {
+    if (languagesOpen && !element('languages').contains(event.target as Node)) {
+      languagesOpen = false;
+      renderLanguages();
+    }
+  });
   bindPreviewSync();
   bindScrollWake();
   element<HTMLInputElement>('search').addEventListener('input', (event) => {

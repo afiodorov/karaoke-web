@@ -58,7 +58,8 @@ and pressed again deals a new mix (the mix holds while you search and filter).
 **By artist** puts each artist with two or more songs under a heading,
 "feat." partners folded in, and the artists with one song each together at
 the end; tap a heading for only that artist. The cards are the same cards, so
-a tap still previews. All three are remembered.
+a tap still previews. All three are remembered. The phone page (scan the
+QR code) has the same three, and the same folded **Language** chip.
 
 **Songs you can actually sing.** Beside the chips, **Voice** takes the lowest
 and highest note you are happy with and hides everything that does not fit.
@@ -86,6 +87,7 @@ Then let the arrow keys do the choosing:
 | Shift+R | the **&asymp;** button: show the songs that fit inside this one's range, and again to come back |
 | Home / End | the first or last song in the list |
 | Esc | put the preview away |
+| Backspace | with a song preselected: put the preview away and go to the search box (works in full screen, where Esc does not); after that it deletes a letter |
 | &darr; / Enter | from the search box, straight into the list |
 
 The mouse works the same way: **one click preselects** a song and starts it

@@ -17,6 +17,8 @@ import { reach, singable, spanOf } from './range';
 import type { Reach, Span, Voice } from './range';
 import { languagesOf, matches } from './search';
 import { Room, qrSvg } from './room';
+import { Shuffle, artistCounts, artistKey, isSolo, loadOrder, mainArtist, ordered, saveOrder } from './order';
+import type { Order } from './order';
 import type { RoomItem } from './room';
 import { MANIFEST_VERSION } from './types';
 import type { Difficulty, Manifest, Playback, Settings, SongEntry, SongResult } from './types';
@@ -1092,80 +1094,9 @@ function nothingFound(): HTMLElement {
 
 const ORDER_KEY = 'sing.order.v1';
 
-/** How the list is laid out: shuffled, A–Z or Z–A, and grouped by artist
- *  or not. */
-const order: { shuffle: boolean; reverse: boolean; byArtist: boolean } = (() => {
-  try {
-    const saved = JSON.parse(localStorage.getItem(ORDER_KEY) ?? '{}') as Record<string, unknown>;
-    return { shuffle: saved.shuffle === true, reverse: saved.reverse === true, byArtist: saved.byArtist === true };
-  } catch {
-    return { shuffle: false, reverse: false, byArtist: false };
-  }
-})();
-
-/**
- * A random place for every song and every artist, drawn once per page load
- * and again only when Shuffle is pressed, so searching and filtering do not
- * reshuffle what is already on screen.
- */
-const shuffleRank = new Map<string, number>();
-
-function reshuffle(): void {
-  shuffleRank.clear();
-}
-
-function rankOf(key: string): number {
-  let rank = shuffleRank.get(key);
-  if (rank === undefined) {
-    rank = Math.random();
-    shuffleRank.set(key, rank);
-  }
-  return rank;
-}
-
-/** Whose song it is, for grouping: "Enrique Iglesias feat. Wisin" is
- *  Enrique Iglesias's. */
-function mainArtist(song: SongEntry): string {
-  return song.artist.trim().replace(/\s+(feat\.?|ft\.?|featuring)\s.*$/i, '');
-}
-
-/** One artist however the library spells them: "ABBA" and "Abba" are one. */
-function artistKey(song: SongEntry): string {
-  return mainArtist(song).toLowerCase();
-}
-
-/** How many of these songs each artist has. */
-function artistCounts(list: SongEntry[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const song of list) counts.set(artistKey(song), (counts.get(artistKey(song)) ?? 0) + 1);
-  return counts;
-}
-
-/**
- * The songs in the order the grid shows them. The manifest comes A–Z by
- * artist and title, and the sort is stable, so A–Z needs no comparing.
- * Grouped, an artist with one song here would be a heading over a lone card —
- * most of this library — so those all go together at the end.
- */
-function ordered(songsIn: SongEntry[]): SongEntry[] {
-  const backwards = !order.shuffle && order.reverse;
-  const list = backwards ? [...songsIn].reverse() : songsIn;
-  if (!order.byArtist) {
-    return order.shuffle ? [...list].sort((a, b) => rankOf(a.id) - rankOf(b.id)) : list;
-  }
-  const counts = artistCounts(list);
-  const solo = (song: SongEntry): number => ((counts.get(artistKey(song)) ?? 0) < 2 ? 1 : 0);
-  return [...list].sort((a, b) => {
-    const lone = solo(a) - solo(b);
-    if (lone !== 0) return lone;
-    const [ka, kb] = [artistKey(a), artistKey(b)];
-    if (!solo(a) && ka !== kb) {
-      if (order.shuffle) return rankOf(`artist:${ka}`) - rankOf(`artist:${kb}`);
-      return backwards ? kb.localeCompare(ka) : ka.localeCompare(kb);
-    }
-    return order.shuffle ? rankOf(a.id) - rankOf(b.id) : 0;
-  });
-}
+/** How the list is laid out: see order.ts. */
+const order: Order = loadOrder(ORDER_KEY);
+const shuffle = new Shuffle();
 
 /** An artist's heading in the grouped list: tapping it shows only them. */
 function artistHead(song: SongEntry, count: number): HTMLButtonElement {
@@ -1177,6 +1108,8 @@ function artistHead(song: SongEntry, count: number): HTMLButtonElement {
   const many = document.createElement('small');
   many.textContent = count === 1 ? '1 song' : `${count} songs`;
   head.append(name, many);
+  const art = song.cover ?? song.background;
+  if (art) head.style.setProperty('--cover', `url("${new URL(songUrl(song, art), location.href).href.replace(/"/g, '%22')}")`);
   head.title = `Only ${mainArtist(song)}`;
   head.addEventListener('click', () => {
     const search = element<HTMLInputElement>('search');
@@ -1212,11 +1145,7 @@ function renderOrder(): void {
 }
 
 function bindOrder(): void {
-  const save = (): void => {
-    try {
-      localStorage.setItem(ORDER_KEY, JSON.stringify(order));
-    } catch { /* a full or disabled store: it lasts this visit */ }
-  };
+  const save = (): void => saveOrder(ORDER_KEY, order);
   // From Shuffle, back into order; already in order, the other way round.
   element('order-az').addEventListener('click', () => {
     if (order.shuffle) order.shuffle = false;
@@ -1228,7 +1157,7 @@ function bindOrder(): void {
   });
   // Off → on shuffles; on, a press deals a new mix: A–Z is the way back.
   element('order-shuffle').addEventListener('click', () => {
-    if (order.shuffle) reshuffle();
+    if (order.shuffle) shuffle.deal();
     else order.shuffle = true;
     save();
     renderOrder();
@@ -1248,7 +1177,7 @@ function bindOrder(): void {
 let cards: HTMLElement[] = [];
 
 function renderGrid(): void {
-  shown = ordered(songs.filter(wanted));
+  shown = ordered(songs.filter(wanted), order, shuffle);
   selectedCard = null;
   // A list that is being searched or filtered is being looked at, not rested
   // on; `clearSelection` below puts it away for good if the song has gone.
@@ -1259,7 +1188,7 @@ function renderGrid(): void {
   grid.classList.toggle('grouped', order.byArtist);
   cards = [];
   const counts = artistCounts(shown);
-  const solo = (song: SongEntry): boolean => (counts.get(artistKey(song)) ?? 0) < 2;
+  const solo = (song: SongEntry): boolean => isSolo(song, counts);
   for (const [index, song] of shown.entries()) {
     const previous = shown[index - 1];
     if (order.byArtist && solo(song)) {
@@ -1693,6 +1622,17 @@ function browseKey(event: KeyboardEvent): boolean {
   };
   // From nowhere, any arrow lands on the first song rather than guessing.
   const nudge = (step: number): boolean => jump(at < 0 ? 0 : at + step);
+
+  // Backspace with a song preselected lets it go first — the preview stops —
+  // and lands in the search box; the next one takes a letter off. It is Esc's
+  // job too, but full screen keeps Esc for itself, and Backspace never is.
+  if (event.key === 'Backspace' && selectedId !== null
+    && (!isTyping(event.target) || event.target === element('search'))) {
+    event.preventDefault();
+    clearSelection();
+    element<HTMLInputElement>('search').focus();
+    return true;
+  }
 
   // In the search box only the keys that lead out of it are ours; every other
   // letter belongs to what is being typed.

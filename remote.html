@@ -40,7 +40,13 @@
   <div class="find">
     <input id="search" type="search" placeholder="Search artist or title" autocomplete="off"
       spellcheck="false" aria-label="Search">
-    <div id="languages" class="chips"></div>
+    <div class="chips tools">
+      <button id="order-az" type="button" class="chip on">A–Z</button>
+      <button id="order-shuffle" type="button" class="chip">&#8645; Shuffle</button>
+      <button id="order-artist" type="button" class="chip">By artist</button>
+      <button id="lang-toggle" type="button" class="chip" hidden>Language ▾</button>
+    </div>
+    <div id="languages" class="chips" hidden></div>
   </div>
   <ul id="songs" class="songs"></ul>
   <p id="more" class="muted" hidden></p>

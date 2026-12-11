@@ -7,6 +7,7 @@
 import './remote.css';
 import type { RoomItem as Item } from './room';
 import { languagesOf, matches } from './search';
+import { Shuffle, artistCounts, artistKey, isSolo, loadOrder, mainArtist, ordered, saveOrder } from './order';
 
 interface Song {
   id: string;
@@ -22,6 +23,7 @@ const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const CODE = new RegExp(`^[${ALPHABET}]{6}$`);
 const NAME_KEY = 'sing.guest.name';
 const ME_KEY = 'sing.guest.me';
+const ORDER_KEY = 'sing.guest.order';
 const ROOM_CLOSED = 'That room has closed. Scan the code on the TV again, or type it here.';
 /** Enough rows to scroll through; past this, typing is quicker. */
 const MAX_ROWS = 400;
@@ -56,6 +58,10 @@ let streamed = 0;
 let tvThere = true;
 let term = '';
 const chosen = new Set<string>();
+/** Whether the language chips are out; folded, one chip says what is chosen. */
+let languagesOpen = false;
+const order = loadOrder(ORDER_KEY);
+const shuffle = new Shuffle();
 
 let toastTimer = 0;
 function toast(text: string): void {
@@ -201,9 +207,17 @@ function renderLanguages(): void {
   for (const song of songs) {
     for (const name of new Set(languagesOf(song))) counts.set(name, (counts.get(name) ?? 0) + 1);
   }
+  const toggle = element('lang-toggle');
   const row = element('languages');
   row.textContent = '';
-  if (counts.size < 2) return;
+  toggle.hidden = counts.size < 2;
+  const picked = [...chosen];
+  const summary = picked.length === 0 ? 'Language'
+    : picked.length === 1 ? picked[0] ?? '' : `${picked[0]} +${picked.length - 1}`;
+  toggle.textContent = `${summary} ${languagesOpen ? '▴' : '▾'}`;
+  toggle.classList.toggle('on', chosen.size > 0);
+  row.hidden = toggle.hidden || !languagesOpen;
+  if (row.hidden) return;
   const sorted = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const chip = (label: string, on: boolean, click: () => void): void => {
     const button = document.createElement('button');
@@ -216,7 +230,11 @@ function renderLanguages(): void {
     });
     row.append(button);
   };
-  chip('All', chosen.size === 0, () => chosen.clear());
+  // "All" is a choice made, so it folds them away again.
+  chip('All', chosen.size === 0, () => {
+    chosen.clear();
+    languagesOpen = false;
+  });
   for (const [name] of sorted) {
     chip(name, chosen.has(name), () => {
       if (chosen.has(name)) chosen.delete(name);
@@ -225,14 +243,83 @@ function renderLanguages(): void {
   }
 }
 
+function renderOrder(): void {
+  const az = element('order-az');
+  az.textContent = order.reverse ? 'Z–A' : 'A–Z';
+  az.classList.toggle('on', !order.shuffle);
+  element('order-shuffle').classList.toggle('on', order.shuffle);
+  element('order-artist').classList.toggle('on', order.byArtist);
+}
+
+function bindOrder(): void {
+  const changed = (): void => {
+    saveOrder(ORDER_KEY, order);
+    renderOrder();
+    renderSongs();
+  };
+  // From Shuffle, back into order; already in order, the other way round.
+  element('order-az').addEventListener('click', () => {
+    if (order.shuffle) order.shuffle = false;
+    else order.reverse = !order.reverse;
+    changed();
+  });
+  // A second press deals a new mix.
+  element('order-shuffle').addEventListener('click', () => {
+    if (order.shuffle) shuffle.deal();
+    else order.shuffle = true;
+    changed();
+  });
+  element('order-artist').addEventListener('click', () => {
+    order.byArtist = !order.byArtist;
+    changed();
+  });
+  element('lang-toggle').addEventListener('click', () => {
+    languagesOpen = !languagesOpen;
+    renderLanguages();
+  });
+  renderOrder();
+}
+
+/** A heading in the grouped list; an artist's narrows the list to them. */
+function groupHead(label: string, count: number, artist: string | null): HTMLLIElement {
+  const row = document.createElement('li');
+  row.className = 'group';
+  const head = document.createElement(artist ? 'button' : 'span');
+  head.className = 'group-head';
+  const name = document.createElement('b');
+  name.textContent = label;
+  const many = document.createElement('small');
+  many.textContent = count === 1 ? '1 song' : `${count} songs`;
+  head.append(name, many);
+  if (artist) {
+    head.addEventListener('click', () => {
+      const search = element<HTMLInputElement>('search');
+      search.value = `${artist} - `;
+      term = search.value.trim().toLowerCase();
+      renderSongs();
+      window.scrollTo({ top: element('songs').offsetTop - 120 });
+    });
+  }
+  row.append(head);
+  return row;
+}
+
 function renderSongs(): void {
   const list = element('songs');
   list.textContent = '';
   const places = new Map(queue.map((item, index) => [item.id, index + 1]));
-  const found = songs.filter((song) =>
+  const found = ordered(songs.filter((song) =>
     matches(song, term)
-    && (chosen.size === 0 || languagesOf(song).some((name) => chosen.has(name))));
-  for (const song of found.slice(0, MAX_ROWS)) {
+    && (chosen.size === 0 || languagesOf(song).some((name) => chosen.has(name)))), order, shuffle);
+  const counts = artistCounts(found);
+  const shownSongs = found.slice(0, MAX_ROWS);
+  for (const [index, song] of shownSongs.entries()) {
+    const previous = shownSongs[index - 1];
+    if (order.byArtist && isSolo(song, counts)) {
+      if (!previous || !isSolo(previous, counts)) list.append(groupHead('One song each', found.length - index, null));
+    } else if (order.byArtist && (!previous || artistKey(previous) !== artistKey(song))) {
+      list.append(groupHead(mainArtist(song), counts.get(artistKey(song)) ?? 0, mainArtist(song)));
+    }
     const row = document.createElement('li');
     const button = document.createElement('button');
     const place = places.get(song.id);
@@ -327,6 +414,7 @@ async function start(): Promise<void> {
     renderSongs();
   });
 
+  bindOrder();
   renderLanguages();
   setState(room);
   listen();

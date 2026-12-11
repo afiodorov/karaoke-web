@@ -45,20 +45,29 @@ html, body {
    every chip that is ever hidden needs this. The vocals toggle had its own
    copy of it; this covers the lot. */
 .chip[hidden] { display: none; }
-/* Grouped by artist: each artist starts a row, under their name. */
+/* Grouped by artist: each artist's name is a tile the size of a card, in
+   line with their songs, so a group never leaves the rest of a row empty. */
 .artist-head {
-  grid-column: 1 / -1; justify-self: start;
-  display: inline-flex; align-items: baseline; gap: 10px;
-  margin: 18px 0 -14px; padding: 4px 2px;
-  background: none; border: none; border-radius: 6px;
-  font: inherit; font-size: 22px; font-weight: 700; color: var(--text); cursor: pointer;
+  position: relative; isolation: isolate;
+  display: flex; flex-direction: column; justify-content: flex-end; gap: 6px;
+  padding: 18px 16px; text-align: left; overflow: hidden;
+  border: 1px solid var(--line); border-radius: 14px;
+  background: linear-gradient(160deg, rgba(255, 210, 90, 0.16), rgba(255, 210, 90, 0.02) 70%), var(--panel);
+  font: inherit; font-size: 24px; font-weight: 750; line-height: 1.15; color: var(--text);
+  overflow-wrap: anywhere; cursor: pointer;
 }
-.artist-head:first-child { margin-top: 0; }
-.artist-head small { font-size: 13px; font-weight: 500; color: var(--muted); }
-.artist-head.others { cursor: default; color: var(--muted); }
-.artist-head:not(.others):hover span { text-decoration: underline; text-underline-offset: 4px; }
+.artist-head small { font-size: 13px; font-weight: 500; color: rgba(255, 255, 255, 0.7); }
+/* Their first cover, blurred and darkened, so the tile reads as theirs. */
+.artist-head::before {
+  content: ''; position: absolute; inset: -20px; z-index: -1;
+  background: linear-gradient(180deg, rgba(8, 10, 22, 0.35), rgba(8, 10, 22, 0.92)), var(--cover, none) center / cover;
+  filter: blur(10px);
+}
+.artist-head { text-shadow: 0 2px 10px rgba(0, 0, 0, 0.6); }
+.artist-head.others { cursor: default; color: var(--muted); background: var(--panel); }
+.artist-head:not(.others):hover { border-color: var(--accent); }
 @media (max-width: 760px) {
-  .artist-head { font-size: 18px; margin: 10px 0 -6px; }
+  .artist-head { font-size: 19px; padding: 14px 12px; }
 }
 /* Icon-only chips, for the preview bar: three labelled buttons crowded the
    song's own name off it. The word each one used to carry is its title, so

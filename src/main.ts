@@ -1395,7 +1395,7 @@ function showPreviewBar(song: SongEntry, hint?: string): void {
   showRangeButton(song);
   const sing = lastPick === 'click' ? 'Click it again to sing' : 'Enter to sing';
   element('preview-hint').textContent = hint
-    ?? (isTouch ? 'Tap it again to sing' : `${sing} · Backspace to stop`);
+    ?? (isTouch ? 'Tap it again to sing' : `${sing} · Backspace to stop it`);
 }
 
 /**
@@ -1602,13 +1602,19 @@ function browseKey(event: KeyboardEvent): boolean {
   // From nowhere, any arrow lands on the first song rather than guessing.
   const nudge = (step: number): boolean => jump(at < 0 ? 0 : at + step);
 
-  // Backspace with a song preselected only lets it go — the preview stops;
-  // the next one goes to the search box, below. Esc does the same, but full
-  // screen keeps Esc for itself, and Backspace never is.
+  // Backspace while a preview plays (or is about to) only stops it: the song
+  // stays preselected, so the arrows carry on from it and the next one
+  // previews as usual. Once it is quiet, Backspace goes to the search box,
+  // below. Works in full screen, which keeps Esc for itself.
   if (event.key === 'Backspace' && selectedId !== null
+    && (previewing !== null || previewTimer !== null)
     && (!isTyping(event.target) || event.target === element('search'))) {
     event.preventDefault();
-    clearSelection();
+    const song = shown[at];
+    stopPreview();
+    stopResting();
+    if (song) showPreviewBar(song, isTouch ? 'Tap it again to sing' : 'stopped · Enter to sing · arrows for the next');
+    element('preview-bar').classList.add('hushed');
     return true;
   }
 

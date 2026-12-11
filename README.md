@@ -86,7 +86,7 @@ Then let the arrow keys do the choosing:
 | Shift+R | the **&asymp;** button: show the songs that fit inside this one's range, and again to come back |
 | Home / End | the first or last song in the list |
 | Esc | put the preview away |
-| Backspace | with a song preselected: stop the preview (works in full screen, where Esc does not); otherwise go to the search box and take a letter off |
+| Backspace | while a preview plays: stop it, keeping the song preselected so the arrows carry on from it (works in full screen, where Esc does not); otherwise go to the search box and take a letter off |
 | &darr; / Enter | from the search box, straight into the list |
 
 The mouse works the same way: **one click preselects** a song and starts it

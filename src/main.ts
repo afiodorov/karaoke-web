@@ -1063,8 +1063,158 @@ function nothingFound(): HTMLElement {
   return empty;
 }
 
+/* --------------------------------- order -------------------------------- */
+
+const ORDER_KEY = 'sing.order.v1';
+
+/** How the list is laid out: shuffled or A–Z, and grouped by artist or not. */
+const order: { shuffle: boolean; byArtist: boolean } = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(ORDER_KEY) ?? '{}') as Record<string, unknown>;
+    return { shuffle: saved.shuffle === true, byArtist: saved.byArtist === true };
+  } catch {
+    return { shuffle: false, byArtist: false };
+  }
+})();
+
+/**
+ * A random place for every song and every artist, drawn once per page load
+ * and again only when Shuffle is pressed, so searching and filtering do not
+ * reshuffle what is already on screen.
+ */
+const shuffleRank = new Map<string, number>();
+
+function reshuffle(): void {
+  shuffleRank.clear();
+}
+
+function rankOf(key: string): number {
+  let rank = shuffleRank.get(key);
+  if (rank === undefined) {
+    rank = Math.random();
+    shuffleRank.set(key, rank);
+  }
+  return rank;
+}
+
+/** Whose song it is, for grouping: "Enrique Iglesias feat. Wisin" is
+ *  Enrique Iglesias's. */
+function mainArtist(song: SongEntry): string {
+  return song.artist.trim().replace(/\s+(feat\.?|ft\.?|featuring)\s.*$/i, '');
+}
+
+/** One artist however the library spells them: "ABBA" and "Abba" are one. */
+function artistKey(song: SongEntry): string {
+  return mainArtist(song).toLowerCase();
+}
+
+/** How many of these songs each artist has. */
+function artistCounts(list: SongEntry[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const song of list) counts.set(artistKey(song), (counts.get(artistKey(song)) ?? 0) + 1);
+  return counts;
+}
+
+/**
+ * The songs in the order the grid shows them. The manifest comes A–Z by
+ * artist and title, and the sort is stable, so A–Z needs no comparing.
+ * Grouped, an artist with one song here would be a heading over a lone card —
+ * most of this library — so those all go together at the end.
+ */
+function ordered(list: SongEntry[]): SongEntry[] {
+  if (!order.byArtist) {
+    return order.shuffle ? [...list].sort((a, b) => rankOf(a.id) - rankOf(b.id)) : list;
+  }
+  const counts = artistCounts(list);
+  const solo = (song: SongEntry): number => ((counts.get(artistKey(song)) ?? 0) < 2 ? 1 : 0);
+  return [...list].sort((a, b) => {
+    const lone = solo(a) - solo(b);
+    if (lone !== 0) return lone;
+    const [ka, kb] = [artistKey(a), artistKey(b)];
+    if (!solo(a) && ka !== kb) {
+      return order.shuffle ? rankOf(`artist:${ka}`) - rankOf(`artist:${kb}`) : ka.localeCompare(kb);
+    }
+    return order.shuffle ? rankOf(a.id) - rankOf(b.id) : 0;
+  });
+}
+
+/** An artist's heading in the grouped list: tapping it shows only them. */
+function artistHead(song: SongEntry, count: number): HTMLButtonElement {
+  const head = document.createElement('button');
+  head.className = 'artist-head';
+  head.tabIndex = -1;                  // the arrows go from song to song
+  const name = document.createElement('span');
+  name.textContent = mainArtist(song);
+  const many = document.createElement('small');
+  many.textContent = count === 1 ? '1 song' : `${count} songs`;
+  head.append(name, many);
+  head.title = `Only ${mainArtist(song)}`;
+  head.addEventListener('click', () => {
+    const search = element<HTMLInputElement>('search');
+    search.value = `${mainArtist(song)} - `;
+    searchTerm = search.value.trim().toLowerCase();
+    renderGrid();
+  });
+  return head;
+}
+
+/** The heading over the artists with one song each, at the end. */
+function othersHead(count: number): HTMLElement {
+  const head = document.createElement('div');
+  head.className = 'artist-head others';
+  const name = document.createElement('span');
+  name.textContent = 'One song each';
+  const many = document.createElement('small');
+  many.textContent = count === 1 ? '1 song' : `${count} songs`;
+  head.append(name, many);
+  return head;
+}
+
+function renderOrder(): void {
+  element('order-az').setAttribute('aria-pressed', String(!order.shuffle));
+  element('order-az').classList.toggle('on', !order.shuffle);
+  element('order-shuffle').setAttribute('aria-pressed', String(order.shuffle));
+  element('order-shuffle').classList.toggle('on', order.shuffle);
+  element('order-artist').setAttribute('aria-pressed', String(order.byArtist));
+  element('order-artist').classList.toggle('on', order.byArtist);
+}
+
+function bindOrder(): void {
+  const save = (): void => {
+    try {
+      localStorage.setItem(ORDER_KEY, JSON.stringify(order));
+    } catch { /* a full or disabled store: it lasts this visit */ }
+  };
+  element('order-az').addEventListener('click', () => {
+    order.shuffle = false;
+    save();
+    renderOrder();
+    renderGrid();
+    window.scrollTo({ top: 0 });
+  });
+  // Off → on shuffles; on, a press deals a new mix: A–Z is the way back.
+  element('order-shuffle').addEventListener('click', () => {
+    if (order.shuffle) reshuffle();
+    else order.shuffle = true;
+    save();
+    renderOrder();
+    renderGrid();
+    window.scrollTo({ top: 0 });
+  });
+  element('order-artist').addEventListener('click', () => {
+    order.byArtist = !order.byArtist;
+    save();
+    renderOrder();
+    renderGrid();
+  });
+  renderOrder();
+}
+
+/** The cards on screen, in `shown`'s order: the grid also holds headings. */
+let cards: HTMLElement[] = [];
+
 function renderGrid(): void {
-  shown = songs.filter(wanted);
+  shown = ordered(songs.filter(wanted));
   selectedCard = null;
   // A list that is being searched or filtered is being looked at, not rested
   // on; `clearSelection` below puts it away for good if the song has gone.
@@ -1072,7 +1222,21 @@ function renderGrid(): void {
 
   const grid = element('grid');
   grid.textContent = '';
-  for (const [index, song] of shown.entries()) grid.append(songCard(song, index));
+  grid.classList.toggle('grouped', order.byArtist);
+  cards = [];
+  const counts = artistCounts(shown);
+  const solo = (song: SongEntry): boolean => (counts.get(artistKey(song)) ?? 0) < 2;
+  for (const [index, song] of shown.entries()) {
+    const previous = shown[index - 1];
+    if (order.byArtist && solo(song)) {
+      if (!previous || !solo(previous)) grid.append(othersHead(shown.length - index));
+    } else if (order.byArtist && (!previous || artistKey(previous) !== artistKey(song))) {
+      grid.append(artistHead(song, counts.get(artistKey(song)) ?? 0));
+    }
+    const card = songCard(song, index);
+    cards.push(card);
+    grid.append(card);
+  }
   if (shown.length === 0) grid.append(nothingFound());
 
   element('count').textContent = `${shown.length} of ${songs.length} songs`;
@@ -1128,6 +1292,39 @@ let hushed = false;
  *  on the keys and "click again" to someone with a mouse. */
 let lastPick: 'key' | 'click' = 'key';
 
+/**
+ * The card above or below, by where the cards are on screen: grouped by
+ * artist, a short group leaves its row half empty, so the next row is not a
+ * fixed number of songs on. The nearest row in that direction, then the card
+ * in it nearest across; staying put when there is none.
+ */
+function rowStep(index: number, direction: 1 | -1): number {
+  const here = cards[index]?.getBoundingClientRect();
+  if (!here) return index;
+  // Centres, and half a card of slack: the selected card is scaled up, so
+  // its edges are not where its row's are.
+  const middle = here.left + here.width / 2;
+  const level = here.top + here.height / 2;
+  const slack = here.height / 2;
+  let nearestRow = Infinity;
+  const gaps = cards.map((card) => {
+    const box = card.getBoundingClientRect();
+    const centre = box.top + box.height / 2;
+    const gap = direction > 0 ? centre - level : level - centre;
+    if (gap > slack) nearestRow = Math.min(nearestRow, gap);
+    return { gap, across: Math.abs(box.left + box.width / 2 - middle) };
+  });
+  let best = index;
+  let bestAcross = Infinity;
+  gaps.forEach(({ gap, across }, i) => {
+    if (gap > slack && gap - nearestRow < slack && across < bestAcross) {
+      best = i;
+      bestAcross = across;
+    }
+  });
+  return best;
+}
+
 /** How many covers the grid is laying out per row, for the up and down keys. */
 function gridColumns(): number {
   const columns = getComputedStyle(element('grid')).gridTemplateColumns;
@@ -1172,7 +1369,7 @@ function selectedIndex(): number {
 function select(index: number): void {
   const song = shown[index];
   if (!song) return;
-  const card = element('grid').children[index];
+  const card = cards[index];
   if (!(card instanceof HTMLElement)) return;
 
   restSoon();
@@ -1516,8 +1713,8 @@ function browseKey(event: KeyboardEvent): boolean {
   switch (event.key) {
     case 'ArrowRight': event.preventDefault(); return nudge(1);
     case 'ArrowLeft': event.preventDefault(); return nudge(-1);
-    case 'ArrowDown': event.preventDefault(); return nudge(gridColumns());
-    case 'ArrowUp': event.preventDefault(); return nudge(-gridColumns());
+    case 'ArrowDown': event.preventDefault(); return order.byArtist && at >= 0 ? jump(rowStep(at, 1)) : nudge(gridColumns());
+    case 'ArrowUp': event.preventDefault(); return order.byArtist && at >= 0 ? jump(rowStep(at, -1)) : nudge(-gridColumns());
     case 'Home': event.preventDefault(); return jump(0);
     case 'End': event.preventDefault(); return jump(shown.length - 1);
     case 'Enter': {
@@ -3353,6 +3550,7 @@ function isTyping(target: EventTarget | null): boolean {
 
 async function main(): Promise<void> {
   bindSettings();
+  bindOrder();
   bindPreviewSync();
   bindScrollWake();
   element<HTMLInputElement>('search').addEventListener('input', (event) => {

@@ -45,6 +45,21 @@ html, body {
    every chip that is ever hidden needs this. The vocals toggle had its own
    copy of it; this covers the lot. */
 .chip[hidden] { display: none; }
+/* Grouped by artist: each artist starts a row, under their name. */
+.artist-head {
+  grid-column: 1 / -1; justify-self: start;
+  display: inline-flex; align-items: baseline; gap: 10px;
+  margin: 18px 0 -14px; padding: 4px 2px;
+  background: none; border: none; border-radius: 6px;
+  font: inherit; font-size: 22px; font-weight: 700; color: var(--text); cursor: pointer;
+}
+.artist-head:first-child { margin-top: 0; }
+.artist-head small { font-size: 13px; font-weight: 500; color: var(--muted); }
+.artist-head.others { cursor: default; color: var(--muted); }
+.artist-head:not(.others):hover span { text-decoration: underline; text-underline-offset: 4px; }
+@media (max-width: 760px) {
+  .artist-head { font-size: 18px; margin: 10px 0 -6px; }
+}
 /* Icon-only chips, for the preview bar: three labelled buttons crowded the
    song's own name off it. The word each one used to carry is its title, so
    hovering still says what it does. */
@@ -228,6 +243,7 @@ button:hover { filter: brightness(1.15); }
   transition: opacity 0.7s ease, transform 0.25s ease, box-shadow 0.25s ease;
 }
 #browse.resting .card:hover { opacity: 0.8; }
+#browse.resting .artist-head { opacity: 0.16; transition: opacity 0.7s ease; }
 #browse.resting .card.selected {
   opacity: 1;
   transform: translateY(-4px) scale(1.04);

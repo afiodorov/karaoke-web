@@ -52,6 +52,13 @@ that sings in two languages wants; **All** clears them. A song tagged
 `Spanish, English` appears under both, and `Russian (romanized)` sits under
 plain Russian.
 
+**Order.** **A–Z** lists by artist and title; **Shuffle** mixes the list up,
+and pressed again deals a new mix (the mix holds while you search and filter).
+**By artist** puts each artist with two or more songs under a heading,
+"feat." partners folded in, and the artists with one song each together at
+the end; tap a heading for only that artist. The cards are the same cards, so
+a tap still previews. All three are remembered.
+
 **Songs you can actually sing.** Beside the chips, **Voice** takes the lowest
 and highest note you are happy with and hides everything that does not fit.
 Either end can stay on *Any*. Two more controls appear once it is set: how

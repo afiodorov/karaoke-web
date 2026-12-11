@@ -24,13 +24,14 @@ at once would only make both slower.
 
 Runs behind Caddy on the box's `staging` network, never published to a host
 port, like gapd: Caddy's forward_auth overwrites X-Auth-Request-Email, and the
-admin is the first usable line of ALLOWLIST (gapd.admin_email).
+admins are the lines of ADMINS, next to ALLOWLIST (gapd.admins).
 
   SONGS          the library                                   rw
   MANIFEST       the served songs.json                         rw
   STATE          the queue (songd.db) and work folders         rw
   BACKUPS        chart backups, shared with gapd               rw
-  ALLOWLIST      oauth2-proxy's emails; the first is admin     ro
+  ALLOWLIST      oauth2-proxy's emails                         ro
+  ADMINS         the admins' emails (admins.txt beside it)     ro
   DEMUCS         the demucs command
   USDB_USER, USDB_PASSWORD   USDB shows nothing to strangers
 """
@@ -53,7 +54,7 @@ import make_instrumentals  # noqa: E402
 import scan_songs  # noqa: E402
 import timing  # noqa: E402
 from fix_gap import shift_bytes  # noqa: E402
-from gapd import admin_email, back_up, caller, kind  # noqa: E402  one idea of who the admin is
+from gapd import admins, back_up, caller, kind  # noqa: E402  one idea of who the admin is
 
 SONGS = os.environ.get('SONGS', '/songs')
 MANIFEST = os.environ.get('MANIFEST', '/manifest/songs.json')
@@ -453,8 +454,7 @@ class Handler(BaseHTTPRequestHandler):
     def who(self):
         """The caller, if it is the admin; otherwise None (and replied)."""
         who = caller(self.headers)
-        admin = admin_email()
-        if admin and who == admin:
+        if who and who in admins():
             return who
         self.reply(403, {'error': 'not the admin'})
         return None
@@ -463,7 +463,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         if url.path == f'{PREFIX}/me':
             who = caller(self.headers)
-            admin = bool(who) and who == admin_email()
+            admin = bool(who) and who in admins()
             if not admin:
                 self.log_message('/me: not the admin (the caller is %s)', kind(who))
             return self.reply(200, {'admin': admin, 'usdb': admin and bool(
@@ -586,7 +586,7 @@ def main():
     queue = Queue(os.path.join(STATE, 'songd.db'))
     Handler.queue = queue
     threading.Thread(target=worker, args=(queue,), daemon=True, name='worker').start()
-    print(f'songd on :{PORT}  songs={SONGS}  admin={admin_email() or "<none>"}  '
+    print(f'songd on :{PORT}  songs={SONGS}  admins={len(admins())}  '
           f'usdb={"yes" if os.environ.get("USDB_USER") else "NO LOGIN"}',
           file=sys.stderr, flush=True)
     ThreadingHTTPServer(('0.0.0.0', PORT), Handler).serve_forever()

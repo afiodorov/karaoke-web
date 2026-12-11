@@ -14,13 +14,16 @@ of the session, so that header cannot be spoofed by a client.
 
   SONGS      the library (default /songs)                       rw on *.txt
   ALLOWLIST  oauth2-proxy's authenticated-emails-file           ro
+  ADMINS     the admins' emails (default: admins.txt beside it) ro
   BACKUPS    where a chart's previous bytes are kept            rw
   MANIFEST   the served songs.json, if its overrides need       rw, optional
              clearing after a chart is fixed
 
-The admin is the FIRST usable line of ALLOWLIST. That keeps the address out of
-this repo, which is public, and out of the Caddyfile: the one place the family's
-own email addresses live is that one gitignored file on the box.
+The admins are the lines of admins.txt beside ALLOWLIST (or ADMINS); with no
+such file, the first usable line of ALLOWLIST. That keeps the addresses out of
+this repo, which is public, and out of the Caddyfile: the family's own email
+addresses live only in those files on the box. They cannot be marked inside
+ALLOWLIST: oauth2-proxy takes each line whole as an address.
 """
 import json
 import os
@@ -34,6 +37,7 @@ from fix_gap import shift_bytes  # noqa: E402  the one byte-exact #GAP rewrite
 
 SONGS = os.environ.get('SONGS', '/songs')
 ALLOWLIST = os.environ.get('ALLOWLIST', '/allowlist/family-emails.txt')
+ADMINS = os.environ.get('ADMINS', os.path.join(os.path.dirname(ALLOWLIST), 'admins.txt'))
 BACKUPS = os.environ.get('BACKUPS', '/backups')
 MANIFEST = os.environ.get('MANIFEST', '')
 PORT = int(os.environ.get('PORT', '8000'))
@@ -65,21 +69,30 @@ def kind(who):
     return 'an email address' if '@' in who else ('a number' if who.isdigit() else 'a name')
 
 
-def admin_email():
-    """The first usable line of the allowlist, or None if there is not one.
-
-    Read per request, not cached: oauth2-proxy watches the same file, so
-    changing who is admin should take effect the same way — immediately.
-    """
+def emails(path):
+    """The addresses in a file, one per line, lower-cased; '#' starts a
+    comment line. None if the file cannot be read."""
     try:
-        with open(ALLOWLIST, encoding='utf-8') as fh:
-            for line in fh:
-                line = line.strip()
-                if line and not line.startswith('#'):
-                    return line.lower()
+        with open(path, encoding='utf-8') as fh:
+            return [line.strip().lower() for line in fh
+                    if line.strip() and not line.strip().startswith('#')]
     except OSError:
         return None
-    return None
+
+
+def admins():
+    """Who the admins are: every line of ADMINS, or — with no such file —
+    the first line of the allowlist, as it was before there could be several.
+
+    Not marked inside the allowlist itself: oauth2-proxy reads every line of
+    that file whole as an address, so 'x@y admin' would lock x@y out.
+    Read per request, not cached, so a change takes effect at once.
+    """
+    listed = emails(ADMINS)
+    if listed is not None:
+        return set(listed)
+    allowed = emails(ALLOWLIST)
+    return set(allowed[:1]) if allowed else set()
 
 
 def chart_path(song_id):
@@ -175,11 +188,11 @@ class Handler(BaseHTTPRequestHandler):
         # Authorization. The header is set by Caddy, which overwrites whatever
         # the client sent; absent means this was not reached through Caddy.
         who = caller(self.headers)
-        admin = admin_email()
+        admin = admins()
         if not admin:
             self.reply(503, {'error': 'no allowlist'})
             return
-        if not who or who != admin:
+        if not who or who not in admin:
             self.log_message('refused gap write: the caller is %s, not the admin', kind(who))
             self.reply(403, {'error': 'not the admin'})
             return
@@ -247,7 +260,7 @@ def main():
         if not os.path.isdir(path):
             print(f'{name} is not a directory: {path}', file=sys.stderr)
             return 1
-    print(f'gapd on :{PORT}  songs={SONGS}  admin={admin_email() or "<none>"}',
+    print(f'gapd on :{PORT}  songs={SONGS}  admins={len(admins())}',
           file=sys.stderr, flush=True)
     ThreadingHTTPServer(('0.0.0.0', PORT), Handler).serve_forever()
     return 0

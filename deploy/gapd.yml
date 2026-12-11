@@ -37,7 +37,7 @@
       # The served manifest, so a corrected song's stale gapOffset can be
       # cleared. Left in place it would be applied on top of the fixed chart.
       - /srv/sing/app:/manifest:rw
-      # Who the admin is: the first usable line of oauth2-proxy's own
-      # allowlist. Read-only, and read per request so it takes effect at once.
+      # Who the admins are: admins.txt beside oauth2-proxy's own allowlist.
+      # Read-only, and read per request so it takes effect at once.
       - ./oauth2-proxy-google:/allowlist:ro
     networks: [staging]

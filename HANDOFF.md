@@ -383,11 +383,12 @@ middleware, which records the correction in `song-overrides.json` and answers
 answers 200 — so a correction made while singing in the living room reaches the
 chart, the other two households, and UltraStar on the desktop.
 
-- **The admin is the first usable line of `family-emails.txt`**, read per
-  request. That keeps the address out of this repo, which is public, and out of
-  the Caddyfile; the one place the family's own addresses live is that single
-  gitignored file on the box. Everyone signed in may reach `/__gap`; `gapd`
-  answers 403 to everyone but the admin.
+- **The admins are the lines of `admins.txt`**, beside `family-emails.txt`
+  (with no such file, the allowlist's first line), read per request. Not marked
+  in the allowlist itself: oauth2-proxy reads each of its lines whole as an
+  address, so `x@y admin` locks x@y out. That keeps the addresses out of this
+  repo, which is public, and out of the Caddyfile. Everyone signed in may reach
+  `/__gap`; `gapd` answers 403 to everyone but an admin.
 - It trusts `X-Auth-Request-User` only because Caddy overwrites whatever the
   client sent. Absent means the request did not come through Caddy, and is
   refused.

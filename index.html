@@ -29,6 +29,10 @@
       <span id="count" class="count"></span>
       <button id="open-library" class="ghost" hidden
         title="Find songs on USDB and add them to the library">Add songs<span id="library-badge" class="badge" hidden></span></button>
+      <!-- Singing from a folder on this computer: its name, and the way back
+           to the choice of library. -->
+      <button id="local-folder" class="ghost local-folder" hidden
+        title="Songs from a folder on this computer — click to pick another, or to sign in"></button>
       <button id="open-settings" class="ghost">Settings</button>
       <!-- Phones in the room add songs to the queue: scan, pick, done. -->
       <button id="room-badge" class="room-badge" hidden
@@ -259,6 +263,27 @@
     <menu><button value="close" class="primary">Done</button></menu>
   </form>
 </dialog>
+
+<!-- Not signed in: the hosted library, or a folder of your own. -->
+<dialog id="welcome" class="welcome">
+  <h2>Sing</h2>
+  <p class="muted">Karaoke in the browser, scored as you sing. Whose songs?</p>
+  <a id="welcome-google" class="choice primary" hidden>Sign in with Google
+    <small>The shared library, for the people invited to it</small></a>
+  <button id="welcome-hosted" type="button" class="choice primary" hidden>The shared library
+    <small>The songs this site holds</small></button>
+  <button id="welcome-resume" type="button" class="choice" hidden></button>
+  <button id="welcome-pick" type="button" class="choice">Use songs on this computer
+    <small>Pick a folder of UltraStar songs. Nothing is uploaded</small></button>
+  <p id="welcome-state" class="welcome-state" role="status" hidden></p>
+  <p id="welcome-cannot" class="welcome-state" hidden>This browser cannot open a
+  folder of songs. A computer can: Chrome, Edge, Firefox or Safari.</p>
+  <p class="explain">A song is a folder holding its <b>.txt</b> chart and its
+  audio, with a cover or a video if it has one &mdash; the layout UltraStar
+  uses. The songs play straight from your disk and never leave it.</p>
+  <menu><button id="welcome-close" type="button" class="ghost" hidden>Back to the songs</button></menu>
+</dialog>
+<input id="local-input" type="file" webkitdirectory multiple hidden>
 
 <!-- Something is queued and nobody is singing: it starts by itself. -->
 <div id="autoplay" class="autoplay" role="status" hidden>

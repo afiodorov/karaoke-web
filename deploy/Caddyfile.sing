@@ -69,16 +69,27 @@
 		}
 	}
 
-	handle {
+	# ---- Behind the sign-in: the hosted library, and what serves it ----
+	#
+	# Not the app. Somebody with no session gets the app like anybody else,
+	# and the app asks for songs.json; the 401 it gets here is how it knows
+	# to offer the choice — sign in with Google, or sing from a folder of
+	# songs on their own computer, which needs nothing from this block. So a
+	# request with no session is answered 401 and not sent to Google: every
+	# path in here is fetched by the page, not opened by a person, and the
+	# page's own button is what starts the sign-in (/oauth2/start).
+	@hosted path /songs.json /songs/* /__gap /__songd/* /__room/tv/*
+	handle @hosted {
 		# `route` and not bare directives: Caddy would otherwise sort these by
 		# its own directive order, and the file servers must run *after* the
 		# auth check, not before it.
 		route {
 			# One subrequest to /oauth2/auth per incoming request: 202 means
-			# signed in, 401 means not. Note that the browse screen asks for
-			# 137 cover images, so first paint is 137 subrequests — they are
-			# sub-millisecond on the Docker network, and the long
-			# Cache-Control below means repeat visits re-request almost none.
+			# signed in, 401 means not, and the 401 goes back as it is. Note
+			# that the browse screen asks for 137 cover images, so first paint
+			# is 137 subrequests — they are sub-millisecond on the Docker
+			# network, and the long Cache-Control below means repeat visits
+			# re-request almost none.
 			forward_auth oauth2-proxy-google:4180 {
 				uri /oauth2/auth
 				header_up X-Real-IP {remote_host}
@@ -87,11 +98,6 @@
 				# Caddy overwrites whatever the client sent, so it cannot be
 				# spoofed — the same reasoning as the staging snippet.
 				copy_headers X-Auth-Request-User X-Auth-Request-Email
-
-				@error status 401
-				handle_response @error {
-					redir * /oauth2/start?rd={uri}
-				}
 			}
 
 			# The admin's gap corrections, written into the chart itself.
@@ -137,13 +143,27 @@
 				file_server
 			}
 
-			# The app itself.
-			handle {
+			# The list of what the library holds. It sits among the app's
+			# files, and is the one of them that is not for everybody.
+			handle /songs.json {
 				root * /srv/sing/app
-				header /*.html Cache-Control "no-cache"
+				header Cache-Control "no-cache"
 				file_server
 				encode gzip
 			}
 		}
+	}
+
+	# ---- Open to anyone: the app itself ----
+	#
+	# The page, its icons and its manifest, built from a public repository
+	# and holding nothing that is not there. What it can show depends on
+	# what the block above lets it fetch.
+	handle {
+		root * /srv/sing/app
+		header /*.html Cache-Control "no-cache"
+		header / Cache-Control "no-cache"
+		file_server
+		encode gzip
 	}
 }

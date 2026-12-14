@@ -10,6 +10,8 @@ import {
 } from './calibration';
 import type { Delays } from './calibration';
 import { bindLibrary } from './library';
+import { canPick, forget, isLocal, loadLocal, localUrl, pick, remembered, reopen } from './local';
+import type { Folder } from './local';
 import { isPhone, isTouch } from './device';
 import { IPAD_DEFAULTS, builtInMic, iosAudioNote, isAppleMobile } from './ios-audio';   // ios-audio hack
 import { Game, noteName, playerColour } from './game';
@@ -108,7 +110,8 @@ function element<T extends HTMLElement>(id: string): T {
 const SONGS_BASE = (import.meta.env.VITE_SONGS_BASE ?? 'songs/').replace(/\/?$/, '/');
 
 const songUrl = (song: SongEntry, file: string): string =>
-  `${SONGS_BASE}${encodeURIComponent(song.id)}/${encodeURIComponent(file)}`;
+  // A song from a folder on this computer plays from the disk; see local.ts.
+  localUrl(song.id, file) ?? `${SONGS_BASE}${encodeURIComponent(song.id)}/${encodeURIComponent(file)}`;
 
 let songs: SongEntry[] = [];
 /**
@@ -1803,6 +1806,8 @@ async function saveGapOffset(song: SongEntry, offset: number): Promise<void> {
   if (offset === 0) delete gaps[song.id];
   else gaps[song.id] = offset;
   storeGaps(gaps);
+  // A folder on this computer is nobody's but this browser's to correct.
+  if (isLocal()) return;
   try {
     const response = await fetch('/__gap', {
       method: 'POST',
@@ -3794,20 +3799,33 @@ async function main(): Promise<void> {
     }
   });
 
-  // Checked every load, for the same reason: it changes whenever a song is
-  // added or a gap moves.
-  const manifest = await (await fetch('songs.json', { cache: 'no-cache' })).json() as Manifest;
-  if (manifest.version !== MANIFEST_VERSION) {
-    throw new Error(
-      `songs.json is version ${manifest.version}, this build expects ${MANIFEST_VERSION}. Re-run: npm run songs`,
-    );
+  // The hosted library for whoever is signed in to it; for everyone else, and
+  // with ?local in the address, the choice: sign in, or a folder of their own.
+  hosted = await loadHosted();
+  if (hosted !== 'ok' || new URLSearchParams(location.search).has('local')) {
+    songs = [];
+    const before = await remembered();
+    if (!(before?.ready && await useFolder(await reopen()))) await chooseLibrary();
   }
-  songs = manifest.songs;
+  element('local-folder').addEventListener('click', () => {
+    stopPreview();
+    void chooseLibrary().then((changed) => {
+      if (!changed) return;
+      // Another folder, other songs: nothing chosen from the old one holds.
+      queue.length = 0;
+      selectedId = null;
+      renderLanguages();
+      renderVoice();
+      renderQueue();
+      renderGrid();
+    });
+  });
   renderLanguages();
   renderVoice();
   renderQueue();
   renderGrid();
-  void openRoom();
+  // Phones queue from the hosted list, so a folder of one's own has no room.
+  if (!isLocal()) void openRoom();
   element('autoplay-now').addEventListener('click', () => startNextUp());
   element('autoplay-wait').addEventListener('click', () => holdAutoplay());
   // Someone at the keyboard or mouse is choosing: start the countdown again.
@@ -3825,10 +3843,128 @@ async function main(): Promise<void> {
   element('room-badge').addEventListener('click', () => {
     element<HTMLDialogElement>('room-dialog').showModal();
   });
-  void bindLibrary({
+  if (!isLocal()) void bindLibrary({
     songsChanged: async () => { await reloadSongs(); },
     opening: stopPreview,
     languages: () => songs.map((song) => song.language),
+  });
+}
+
+/** Whether this site has a song library for this visitor: 'signin' when it
+ *  has one behind the sign-in, 'none' when there is none here at all. */
+type Hosted = 'ok' | 'signin' | 'none';
+let hosted: Hosted = 'none';
+
+/** Read songs.json into `songs`. Checked every load: it changes whenever a
+ *  song is added or a gap moves. */
+async function loadHosted(): Promise<Hosted> {
+  let manifest: Manifest;
+  try {
+    const response = await fetch('songs.json', { cache: 'no-cache' });
+    if (response.status === 401 || response.status === 403) return 'signin';
+    if (!response.ok) return 'none';
+    manifest = await response.json() as Manifest;
+  } catch {
+    return 'none';               // no server, or no songs.json on it
+  }
+  if (manifest.version !== MANIFEST_VERSION) {
+    throw new Error(
+      `songs.json is version ${manifest.version}, this build expects ${MANIFEST_VERSION}. Re-run: npm run songs`,
+    );
+  }
+  songs = manifest.songs;
+  return 'ok';
+}
+
+/** Make a picked folder the library. Says how it is going in the dialog, and
+ *  why not when the folder has no songs. Whether it has become the library. */
+async function useFolder(folder: Folder | null): Promise<boolean> {
+  if (!folder) return false;
+  const state = element('welcome-state');
+  state.hidden = false;
+  const reading = `Reading ${folder.name || 'the folder'}…`;
+  state.textContent = reading;
+  const found = await loadLocal(folder.files, folder.name, (count) => {
+    state.textContent = `${reading} ${count} song${count === 1 ? '' : 's'}`;
+  });
+  if (!found.length) {
+    state.textContent = `No UltraStar songs in ${folder.name ? `“${folder.name}”` : 'that folder'}: `
+      + 'no folder in it has a .txt chart with its audio beside it.';
+    return false;
+  }
+  state.hidden = true;
+  songs = found;
+  const button = element('local-folder');
+  button.textContent = `Songs: ${folder.name}`;
+  button.hidden = false;
+  return true;
+}
+
+/**
+ * The choice of library: sign in to the hosted one, or sing from a folder on
+ * this computer. It stays up until there are songs; reopened from the header
+ * with songs already showing, it can be closed again. Whether the songs
+ * changed.
+ */
+async function chooseLibrary(): Promise<boolean> {
+  const dialog = element<HTMLDialogElement>('welcome');
+  const google = element<HTMLAnchorElement>('welcome-google');
+  const shared = element<HTMLButtonElement>('welcome-hosted');
+  const resume = element<HTMLButtonElement>('welcome-resume');
+  const choose = element<HTMLButtonElement>('welcome-pick');
+  const close = element<HTMLButtonElement>('welcome-close');
+  const had = songs.length > 0;
+
+  google.hidden = hosted !== 'signin';
+  google.href = `/oauth2/start?rd=${encodeURIComponent(location.pathname)}`;
+  shared.hidden = hosted !== 'ok';
+  shared.onclick = () => location.replace(location.pathname);
+  close.hidden = !had;
+  element('welcome-state').hidden = true;
+  element('welcome-cannot').hidden = canPick();
+  choose.disabled = !canPick();
+  const before = had ? null : await remembered();
+  resume.hidden = before === null;
+  if (before) {
+    resume.replaceChildren(`Carry on with “${before.name}”`,
+      Object.assign(document.createElement('small'), { textContent: 'The folder you sang from last time' }));
+  }
+
+  return new Promise((resolve) => {
+    const settle = (changed: boolean): void => {
+      dialog.onclose = null;
+      if (dialog.open) dialog.close();
+      resolve(changed);
+    };
+    const take = async (ask: () => Promise<Folder | null>): Promise<void> => {
+      choose.disabled = resume.disabled = true;
+      element('welcome-state').hidden = true;
+      const taken = await useFolder(await ask());
+      choose.disabled = resume.disabled = false;
+      if (taken) settle(true);
+    };
+    choose.onclick = () => { void take(() => pick(element<HTMLInputElement>('local-input'))); };
+    resume.onclick = () => {
+      void take(reopen).then(() => {
+        // Said no, or the folder is gone: stop offering it.
+        if (dialog.open && !isLocal()) { resume.hidden = true; void forget(); }
+      });
+    };
+    close.onclick = () => settle(false);
+    // Esc closes it only when there is a song list behind it to go back to.
+    // closedby is what holds it; a second Esc gets past preventDefault alone.
+    if (had) dialog.removeAttribute('closedby');
+    else dialog.setAttribute('closedby', 'none');
+    dialog.oncancel = (event) => { if (!songs.length) event.preventDefault(); };
+    dialog.onclose = () => {
+      if (songs.length) { settle(false); return; }
+      // Closed all the same, by an older browser or the Back button. Up again,
+      // but not at once: closing took the Back entry off with history.back(),
+      // which lands later, and an entry pushed before it does is the one it
+      // takes — leaving the next Back to walk out of the site.
+      window.setTimeout(() => { if (!songs.length && !dialog.open) dialog.showModal(); }, 200);
+    };
+    dialog.showModal();
   });
 }
 

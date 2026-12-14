@@ -684,6 +684,26 @@ body { touch-action: manipulation; }
   display: block; margin-top: 3px; color: var(--accent);
   font-size: 15px; letter-spacing: 0.12em; font-variant-numeric: tabular-nums;
 }
+/* ---------- whose songs: sign in, or a folder of your own ---------- */
+.welcome { width: min(440px, calc(100vw - 32px)); text-align: center; }
+.welcome h2 { font-size: 26px; margin-bottom: 6px; }
+.welcome .choice {
+  display: block; width: 100%; box-sizing: border-box; margin: 0 0 10px;
+  padding: 13px 16px; border-radius: 12px; font-size: 16px; font-weight: 650;
+  border: 1px solid var(--line); background: var(--panel); color: var(--text);
+  text-decoration: none; cursor: pointer;
+}
+.welcome .choice.primary { background: var(--accent); color: #2a1f00; border-color: transparent; }
+.welcome .choice:hover { filter: brightness(1.15); }
+.welcome .choice:disabled { opacity: 0.5; cursor: default; filter: none; }
+.welcome .choice[hidden] { display: none; }
+.welcome .choice small { display: block; margin-top: 3px; font-size: 12px; font-weight: 400; opacity: 0.8; }
+.welcome-state { margin: 14px 0 0; font-size: 14px; color: var(--accent); }
+.welcome .explain { margin: 16px 0 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.welcome menu { justify-content: center; margin-top: 16px; }
+.welcome menu:has(button[hidden]) { display: none; }
+.local-folder { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .room-dialog { text-align: center; max-width: 520px; }
 .room-dialog .qr { width: min(360px, 70vw); height: min(360px, 70vw); margin: 0 auto 18px; padding: 6px; }
 .room-dialog p { margin: 0 0 8px; }

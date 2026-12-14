@@ -8,6 +8,24 @@ repository and there never will be: it is a player, and it reads a library you
 already have. Without one `npm run dev` says so and stops. No install for
 whoever is singing: they open a URL.
 
+**Or sing from a folder on your own computer.** Whoever is not signed in to
+a hosted library gets the choice on the first screen: **Sign in with Google**,
+or **Use songs on this computer**. The second takes a folder of UltraStar
+songs — each song a folder with its `.txt` chart and its audio, nested as
+deep as you like — reads the charts in the browser and plays every file
+straight off the disk. Nothing is uploaded, and the site serves such a
+visitor the app and nothing else. Chrome and Edge remember the folder for
+next time; Firefox and Safari ask for it again; a phone cannot pick a folder
+at all. The header then says **Songs: *the folder***, which is also the way
+back to the choice. Add `?local` to the address to get the choice while
+signed in. What a folder of your own does not have is what the server does:
+phones queueing from the QR code, **Add songs**, and making instrumentals —
+though a `Song [INSTR].mp3` already beside a song is used. Videos a browser
+cannot play (`.avi`, `.flv`) are left out and the song shows its picture.
+The code is `src/local.ts`; its scan is `scripts/scan_songs.py` again, and
+`tests/local.test.ts` holds the two to the same answer on every song in the
+library.
+
 Nothing here ever writes to the song library. It is read only. The one
 exception is opt-in and only adds files: `scripts/make_instrumentals.py` (see
 **Singing without the vocals**).
@@ -376,6 +394,35 @@ the test set it put "Too Good At Goodbyes" at +10.3 s, all windows agreeing,
 when the real error was −0.16 s. So a far match is only ever a suggestion, and
 a chart that drifts across the song is reported as one no GAP can fix.
 
+## Getting songs for your own folder
+
+**If you do not program, let Claude do it.** This repository carries
+instructions written for it (`.claude/skills/get-songs/SKILL.md`). Download
+the repository, open its folder in [Claude Code](https://claude.com/claude-code)
+or the Claude desktop app, and say what you want:
+
+> Get me Dancing Queen and three Shakira songs.
+
+It installs what is needed, asks you to make a free account at
+[usdb.animux.de](https://usdb.animux.de) — the database the charts come from,
+which shows nothing to visitors — and downloads the songs into `~/songs`, each
+with its music video and a vocals-off track. Then open the site, choose **Use
+songs on this computer**, and pick that folder. The first time takes a while,
+mostly installing; after that a song is a minute or two.
+
+**By hand** it is one script, `scripts/get_songs.py`, the same five steps the
+server's **Add songs** runs, into a folder of yours:
+
+    python scripts/get_songs.py check                      # what is missing, and how to get it
+    python scripts/get_songs.py search "abba - waterloo"
+    python scripts/get_songs.py add 4990                   # the number search printed
+
+It needs ffmpeg, USDB Syncer (`pip install usdb_syncer==0.26.0`) in the Python
+that runs it, a USDB login in `~/.config/sing/usdb.env`, and optionally
+Demucs for the vocals-off track; `check` says which of those are missing and
+the skill file has the exact commands. It only ever adds song folders: a song
+already there is left alone.
+
 ## Fixing a song whose words are out of time
 
 Some charts are written against a different cut of the track, so the lyrics run
@@ -489,9 +536,13 @@ change applies at once, mid-song, without restarting the track.
 `songs.json` is rebuilt from the server's own disk on every deploy and never
 sent up. Pushing and pulling songs only ever adds files the other side lacks.
 
+Run on the server itself, the same script copies into place without ssh: it
+takes a machine with `/srv/sing/app` on its own disk to be the server
+(`HOST=local` says so outright). The song options are refused there.
+
 Serve it over HTTPS — the microphone will not work otherwise. See
-`Caddyfile.example` (or `deploy/`, which gates on Google accounts instead of a
-password); Caddy obtains the certificate itself. The hostname in both comes
+`Caddyfile.example` (or `deploy/`, which gates the library on Google accounts
+and leaves the app open, for whoever brings a folder of their own); Caddy obtains the certificate itself. The hostname in both comes
 from `SITE` in the environment, falling back to an example — set it. Put it
 behind a
 password and keep it off search engines.
@@ -512,12 +563,15 @@ against the `.mp3`, which is what UltraStar does too.
     src/game.ts                 clock, media, canvas rendering
     src/main.ts                 song browser, previews, settings, screens
     src/library.ts              Add songs: USDB search and the download queue (admin only)
+    src/local.ts                a folder of songs on the visitor's disk, read and played in the browser
     src/room.ts                 the TV's room: the queue on the server, and the QR code
     remote.html, src/remote.ts  the phone page a QR code opens: pick songs for the TV's queue
     scripts/scan_songs.py       library -> public/songs.json (read only)
     scripts/roomd.py            rooms on the server: the queue phones add to (in memory only)
     scripts/songd.py            the download queue on the server: download, fix, separate, time, publish
     scripts/usdb.py             USDB Syncer, headless: search and download one song
+    scripts/get_songs.py        songd's steps from a command line, into a folder of your own
+    .claude/skills/get-songs/   how Claude gets songs for somebody who does not program
     scripts/timing.py           a chart's timing against its separated vocals
     deploy/songd/               songd's container: ffmpeg, Demucs, USDB Syncer
     scripts/make_instrumentals.py  Demucs -> "<song> [INSTR].mp3" beside each song (adds files only)

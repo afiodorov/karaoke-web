@@ -6,6 +6,11 @@
  * it are kept in sessionStorage, so a reload keeps the same room — and the
  * same QR code on the screen — while a new tab, or tomorrow, gets a new one.
  *
+ * A TV singing from a folder on its own computer (local.ts) has a room too.
+ * The server has never heard of its songs, so it brings their names along —
+ * artist, title, language, year, length; no file ever leaves the disk — and
+ * the room's phones pick from that list. Such a room needs no sign-in.
+ *
  * Without a server (`npm run dev` with no roomd, or roomd down) nothing here
  * throws: `Room.open` resolves to null and the queue stays in the tab, as it
  * always did.
@@ -26,7 +31,31 @@ export interface RoomItem {
 const KEY = 'sing.room.v1';
 /** Where the tabs of one browser ask each other who has which room. */
 const CHANNEL = 'sing.room';
-const API = '__room/tv';
+/** The hosted library's rooms, behind the sign-in; and the rooms of TVs that
+ *  bring their own songs, which are open to anyone. */
+const HOSTED = '__room/tv';
+const OWN = '__room/own';
+/** As many as the server takes (MAX_OWN_SONGS in roomd.py). */
+const MAX_OWN_SONGS = 20000;
+
+/** A song as the phones are shown it. */
+export interface RoomSong {
+  id: string;
+  artist: string;
+  title: string;
+  language: string;
+  year: string;
+  duration: number;
+  players: number;
+}
+
+/** Just those fields of each song, whatever else the rows carry. */
+export function roomSongs(songs: RoomSong[]): RoomSong[] {
+  return songs.slice(0, MAX_OWN_SONGS).map((song) => ({
+    id: song.id, artist: song.artist, title: song.title, language: song.language,
+    year: song.year, duration: Math.round(song.duration), players: song.players,
+  }));
+}
 
 interface Saved { code: string; host: string }
 
@@ -52,8 +81,8 @@ function heldElsewhere(code: string): Promise<boolean> {
   });
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
-  const response = await fetch(`${API}/${path}`, {
+async function post<T>(api: string, path: string, body: unknown): Promise<T> {
+  const response = await fetch(`${api}/${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -67,6 +96,8 @@ export class Room {
   private reopening = false;
   /** How many times the listener has been told the queue: see change(). */
   private told = 0;
+  /** Which half of the server this room is on, as last opened. */
+  private api = HOSTED;
 
   private constructor(
     public code: string,
@@ -74,6 +105,9 @@ export class Room {
     private readonly listener: (queue: RoomItem[], room: Room) => void,
     /** Asked for the songs to carry over when the server lost the room. */
     private readonly carry: () => string[],
+    /** Asked, at every opening, for the songs this TV brings: its own, from
+     *  a folder on this computer, or null when it sings the hosted library. */
+    private readonly own: () => RoomSong[] | null,
   ) {
     // Answer a duplicated tab asking whether this room is taken: it is.
     if (typeof BroadcastChannel !== 'undefined') {
@@ -92,8 +126,9 @@ export class Room {
   static async open(
     listener: (queue: RoomItem[], room: Room) => void,
     carry: () => string[],
+    own: () => RoomSong[] | null = () => null,
   ): Promise<Room | null> {
-    const room = new Room('', '', listener, carry);
+    const room = new Room('', '', listener, carry, own);
     return (await room.connect()) ? room : null;
   }
 
@@ -106,11 +141,16 @@ export class Room {
     // Not when reopening our own room: we would only be asking ourselves.
     if (saved.code && saved.code !== this.code && await heldElsewhere(saved.code)) saved = {};
     let opened: Saved & { queue: RoomItem[] };
+    const brought = this.own();
+    const api = brought ? OWN : HOSTED;
     try {
-      opened = await post('open', { code: saved.code, host: saved.host });
+      opened = await post(api, 'open', {
+        code: saved.code, host: saved.host, ...(brought ? { songs: roomSongs(brought) } : {}),
+      });
     } catch {
       return false;
     }
+    this.api = api;
     const resumed = opened.code === saved.code;
     this.code = opened.code;
     this.host = opened.host;
@@ -125,7 +165,7 @@ export class Room {
     if (!resumed) {
       for (const id of this.carry()) {
         try {
-          queue = (await post<{ queue: RoomItem[] }>(this.code, { host: this.host, op: 'add', id })).queue;
+          queue = (await post<{ queue: RoomItem[] }>(api, this.code, { host: this.host, op: 'add', id })).queue;
         } catch { /* a song the server does not know: drop it */ }
       }
     }
@@ -141,7 +181,7 @@ export class Room {
 
   private listen(): void {
     this.events?.close();
-    const events = new EventSource(`${API}/${this.code}/events?host=${encodeURIComponent(this.host)}`);
+    const events = new EventSource(`${this.api}/${this.code}/events?host=${encodeURIComponent(this.host)}`);
     this.events = events;
     events.onmessage = (event: MessageEvent<string>) => {
       try {
@@ -156,7 +196,16 @@ export class Room {
     };
   }
 
-  private reopen(): void {
+  /**
+   * The songs on this TV are other songs now — another folder was picked:
+   * open the room again with them. The same room and the same code where it
+   * can be, so the phones stay; they are told to read the list again.
+   */
+  songsChanged(): void {
+    this.reopen(0);
+  }
+
+  private reopen(first = 1000): void {
     if (this.reopening) return;
     this.reopening = true;
     this.events?.close();
@@ -170,12 +219,12 @@ export class Room {
         });
       }, delay);
     };
-    attempt(1000);
+    attempt(first);
   }
 
   private async change(body: Record<string, unknown>): Promise<RoomItem[]> {
     const told = this.told;
-    const answer = await post<{ queue: RoomItem[] }>(this.code, { host: this.host, ...body });
+    const answer = await post<{ queue: RoomItem[] }>(this.api, this.code, { host: this.host, ...body });
     // The answer is the queue as of this change. Whatever the stream said
     // while it was on its way may be newer, and the stream is bound to catch
     // up with the answer anyway (or the room is being opened again, which

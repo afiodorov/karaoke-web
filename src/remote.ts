@@ -1,8 +1,8 @@
 /**
  * The phone's page, opened from the TV's QR code: the song list, a search,
  * and a button that puts a song in the TV's queue. It plays nothing: the
- * audio, video and art stay behind the sign-in, and this page needs none of
- * them. See scripts/roomd.py for what a guest may do.
+ * audio, video and art stay behind the sign-in (or on the TV's own disk, when
+ * it sings from a folder), and this page needs none of them. See scripts/roomd.py for what a guest may do.
  */
 import './remote.css';
 import type { RoomItem as Item } from './room';
@@ -146,9 +146,22 @@ function renderQueue(): void {
   }
 }
 
-interface State { queue: Item[]; tv: boolean }
+interface State { queue: Item[]; tv: boolean; library?: number }
 
-function setState(state: State): void {
+/** Which of the room's song lists this page holds: a TV singing from a folder
+ *  of its own can pick another, and the count moves when it does. */
+let library = 0;
+
+function setState(state: State & { songs?: Song[] }): void {
+  if (state.songs) {
+    songs = state.songs;
+    library = state.library ?? 0;
+    renderLanguages();
+  } else if ((state.library ?? 0) !== library) {
+    // Other songs on the TV now: read the list again, which comes back here.
+    library = state.library ?? 0;
+    void refresh();
+  }
   queue = state.queue;
   tvThere = state.tv;
   element('tv-off').hidden = tvThere;
@@ -403,7 +416,6 @@ async function start(): Promise<void> {
     return;
   }
   const room = await response.json() as State & { songs: Song[] };
-  songs = room.songs;
   element('main').hidden = false;
 
   const name = element<HTMLInputElement>('name');
@@ -415,7 +427,6 @@ async function start(): Promise<void> {
   });
 
   bindOrder();
-  renderLanguages();
   setState(room);
   listen();
   // A phone put away and taken out again may have lost its stream without
@@ -429,7 +440,7 @@ async function refresh(): Promise<void> {
   try {
     const response = await fetch(`${api}?me=${encodeURIComponent(myId)}`, { cache: 'no-store' });
     if (response.status === 404 || response.status === 410) closed();
-    else if (response.ok) setState(await response.json() as State);
+    else if (response.ok) setState(await response.json() as State & { songs: Song[] });
   } catch { /* offline: the stream will catch up when it can */ }
 }
 

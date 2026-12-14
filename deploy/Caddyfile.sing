@@ -69,6 +69,18 @@
 		}
 	}
 
+	# A TV singing from a folder on its own computer opens its room here,
+	# with no account: it brings the names of its own songs, and its guests
+	# pick from those. Marked X-Room-Guest like the phones, so nothing that
+	# comes in this way can open or run a room on the hosted library. roomd
+	# keeps such rooms to a budget, per address: hence X-Real-IP.
+	handle /__room/own/* {
+		reverse_proxy roomd:8000 {
+			header_up X-Room-Guest 1
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
 	# ---- Behind the sign-in: the hosted library, and what serves it ----
 	#
 	# Not the app. Somebody with no session gets the app like anybody else,

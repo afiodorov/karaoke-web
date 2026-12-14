@@ -13,14 +13,17 @@ a hosted library gets the choice on the first screen: **Sign in with Google**,
 or **Use songs on this computer**. The second takes a folder of UltraStar
 songs — each song a folder with its `.txt` chart and its audio, nested as
 deep as you like — reads the charts in the browser and plays every file
-straight off the disk. Nothing is uploaded, and the site serves such a
-visitor the app and nothing else. Chrome and Edge remember the folder for
+straight off the disk. No file is uploaded, and the site serves such a
+visitor the app and a room for their phones (below) and nothing else. Chrome and Edge remember the folder for
 next time; Firefox and Safari ask for it again; a phone cannot pick a folder
 at all. The header then says **Songs: *the folder***, which is also the way
 back to the choice. Add `?local` to the address to get the choice while
-signed in. What a folder of your own does not have is what the server does:
-phones queueing from the QR code, **Add songs**, and making instrumentals —
-though a `Song [INSTR].mp3` already beside a song is used. Videos a browser
+signed in. Phones queue from the QR code here too: for that the names of the
+folder's songs — artist, title, language, year, length — are sent to the room
+server, which keeps them in memory for as long as the room lasts, and nothing
+else is. What a folder of your own does not have is the rest of what the
+server does: **Add songs**, and making instrumentals — though a
+`Song [INSTR].mp3` already beside a song is used. Videos a browser
 cannot play (`.avi`, `.flv`) are left out and the song shows its picture.
 The code is `src/local.ts`; its scan is `scripts/scan_songs.py` again, and
 `tests/local.test.ts` holds the two to the same answer on every song in the
@@ -156,7 +159,11 @@ lives in memory on the server (`scripts/roomd.py`), so a restart there closes
 every room; the TV opens a new one by itself, with a new code, and the phones
 land on a box to type it in. Phones are told when the TV is not connected —
 a closed laptop, a closed tab — so nobody queues into silence wondering why.
-The countdown carries on while the big QR code is up, and says so inside it. Without roomd
+The countdown carries on while the big QR code is up, and says so inside it. A TV singing from a folder on its own computer gets a room the same way, with
+no sign-in: it opens it under `/__room/own/` and brings its song names along,
+and its phones see those and never the hosted library. Anyone can open such a
+room, so roomd holds them to a budget (rooms, rooms per address, songs) that
+cannot push out a room somebody is watching. Without roomd
 at all — plain `npm run dev` — there is no QR code and the queue is the tab's,
 as before. To try it locally:
 

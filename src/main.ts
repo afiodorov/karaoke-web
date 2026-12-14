@@ -487,7 +487,9 @@ function roomQueue(items: RoomItem[]): void {
     const song = byId.get(item.id);
     if (song) {
       queue.push({ song, by: item.by, entry: item.entry });
-    } else if (unknown.missing.has(item.id)) {
+    } else if (isLocal() || unknown.missing.has(item.id)) {
+      // (From a folder of one's own there is nothing to read again: the
+      // folder is the list.)
       // Not even after a reload: nobody can sing it, so out it goes rather
       // than sit at the head of the queue on every phone.
       if (room) void room.drop(item.entry).catch(() => {});
@@ -701,6 +703,9 @@ function openOnce(): Promise<Room | null> {
       roomQueue(items);
     },
     () => queue.map((item) => item.song.id),
+    // From a folder on this computer the room is told the songs' names:
+    // the server has never heard of them, and the phones pick from these.
+    () => (isLocal() ? songs : null),
   );
 }
 
@@ -3812,8 +3817,10 @@ async function main(): Promise<void> {
     void chooseLibrary().then((changed) => {
       if (!changed) return;
       // Another folder, other songs: nothing chosen from the old one holds.
+      // The room is told, and keeps what of its queue the new folder has.
       queue.length = 0;
       selectedId = null;
+      room?.songsChanged();
       renderLanguages();
       renderVoice();
       renderQueue();
@@ -3824,8 +3831,8 @@ async function main(): Promise<void> {
   renderVoice();
   renderQueue();
   renderGrid();
-  // Phones queue from the hosted list, so a folder of one's own has no room.
-  if (!isLocal()) void openRoom();
+  // Phones queue from the hosted list, or from the names of a folder's songs.
+  void openRoom();
   element('autoplay-now').addEventListener('click', () => startNextUp());
   element('autoplay-wait').addEventListener('click', () => holdAutoplay());
   // Someone at the keyboard or mouse is choosing: start the countdown again.

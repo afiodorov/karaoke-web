@@ -138,12 +138,13 @@ const roomPage: Connect.NextHandleFunction = (req, _res, next) => {
  *
  *     MANIFEST=public/songs.json PORT=8790 python3 -I scripts/roomd.py
  *
- * The guest path gets the X-Room-Guest header here the way Caddy gives it in
- * production; without roomd running these fail and the queue stays in the tab.
+ * The two open paths get the X-Room-Guest header here the way Caddy gives it
+ * in production; without roomd running these fail and the queue stays in the tab.
  */
 const ROOMD = process.env.ROOMD ?? 'http://127.0.0.1:8790';
 const roomProxy = {
   '/__room/guest': { target: ROOMD, headers: { 'X-Room-Guest': '1' } },
+  '/__room/own': { target: ROOMD, headers: { 'X-Room-Guest': '1' } },
   '/__room/tv': { target: ROOMD },
 };
 

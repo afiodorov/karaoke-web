@@ -7,7 +7,9 @@
 #
 # It holds nothing on disk: rooms live in memory, and a restart closes every
 # room (the TV opens a new one by itself and shows its new code). It reads
-# songs.json for the song list guests pick from, and nothing else.
+# songs.json for the song list guests pick from, and nothing else. A TV
+# singing from a folder of its own sends the names of its songs instead, and
+# those too are kept in memory only.
 
   roomd:
     image: python:3.13-alpine

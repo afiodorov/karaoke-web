@@ -11,23 +11,41 @@ Rooms live in memory and nowhere else. A room nobody has touched for IDLE
 seconds is gone, and so is every room when this restarts: a queue from last
 Saturday turning up on a Tuesday would be worse than no queue at all.
 
-Two kinds of caller, told apart by Caddy, not by this:
+A TV singing from a folder on its own computer (src/local.ts) has a room too,
+and needs no account either: it brings its own song list — the names, nothing
+else — when it opens the room, and that list is what its guests pick from. Such
+a room never sees the hosted library, and the hosted library's rooms never see
+such a list.
+
+Three kinds of caller, told apart by Caddy, not by this:
 
   /__room/tv/...     behind the Google sign-in, like the rest of the app
-  /__room/guest/...  open to anyone, and Caddy sets X-Room-Guest on it
+  /__room/own/...    open to anyone: a TV with songs of its own
+  /__room/guest/...  open to anyone: a phone
 
-Caddy sets X-Room-Guest on the open path and strips it on the signed-in one,
+Caddy sets X-Room-Guest on the open paths and strips it on the signed-in one,
 so a request that has it came in without signing in, whatever its path says;
-such a request can do only what a guest can. That is the whole of the
-authorization, which is why the path is not trusted on its own: a path is
-easy to dress up (`/__room/guest/../tv/open`), a header Caddy overwrote is not.
+such a request can never open or run a room on the hosted library. That is the
+whole of the authorization, which is why the path is not trusted on its own: a
+path is easy to dress up (`/__room/guest/../tv/open`), a header Caddy overwrote
+is not.
 
   TV     POST /__room/tv/open                {code?, host?} -> {code, host, queue}
          GET  /__room/tv/<code>/events?host=  server-sent events: {queue, tv}
          POST /__room/tv/<code>              {host, op: add|drop|take, id?, entry?}
-  GUEST  GET  /__room/guest/<code>?me=        {songs, queue, tv}
+  OWN    POST /__room/own/open               {code?, host?, songs} -> the same
+         the other two as the TV's, under /__room/own/
+  GUEST  GET  /__room/guest/<code>?me=        {songs, queue, tv, library}
          GET  /__room/guest/<code>/events?me= server-sent events: {queue, tv}
          POST /__room/guest/<code>           {me, op: add|drop, id?, name?, entry?}
+
+`library` counts the times a room's own song list has been replaced (the TV
+picked another folder): a phone that sees it move reads the list again.
+
+Anyone can open a room with songs of their own, so those are held to a budget:
+so many rooms, so many from one address, so many songs in one and in all, so
+many openings in ten minutes. None of it can push out a room on the hosted
+library or one somebody is watching.
 
 `me` is a random id the phone makes up and keeps; it is how "yours" is known,
 and it is never sent to anybody else. `tv` says whether the TV is listening
@@ -55,6 +73,13 @@ IDLE = int(os.environ.get('ROOM_IDLE', str(6 * 3600)))   # an evening, then some
 MAX_ROOMS = 200
 MAX_QUEUE = 300
 MAX_BODY = 4096
+# Rooms on a song list of the TV's own, which anyone may open.
+MAX_OWN_ROOMS = 50
+MAX_OWN_PER_ADDRESS = 5         # a house with a TV in every room, and then one
+MAX_OWN_SONGS = 20000           # in one room; the app sends no more than this
+MAX_OWN_TOTAL = 300000          # in all of them together
+MAX_OWN_BODY = 8 * 1024 * 1024  # 20000 songs with long names, and room to spare
+OPENS_ALLOWED = 30              # per address, per MISS_WINDOW
 PING = 20                       # seconds between keep-alives on an event stream
 CHECK = 5                       # seconds between looks at whether its client has gone
 
@@ -89,6 +114,11 @@ class Room:
         self.tvs = 0            # of which the TV's: guests are told whether it is there
         self.changed = threading.Condition(lock)
         self.closed = False
+        # A TV singing from its own folder: {'list', 'by_id'}, the songs it
+        # brought. None for a room on the hosted library.
+        self.songs = None
+        self.library = 0        # times that list has been replaced
+        self.address = ''       # who opened it, for the per-address budget
 
     def touch(self):
         self.touched = time.monotonic()
@@ -111,13 +141,22 @@ class Room:
         """What an event stream and a guest are sent: the queue, and whether a
         TV is listening — songs queued with no TV there wait, and a guest
         should know that rather than wonder why nothing plays."""
-        return {'queue': self.view(me), 'tv': self.tvs > 0}
+        return {'queue': self.view(me), 'tv': self.tvs > 0, 'library': self.library}
+
+    def library_list(self):
+        """The songs a guest of this room picks from."""
+        return self.songs['list'] if self.songs is not None else songs()['list']
+
+    def song(self, song_id):
+        by_id = self.songs['by_id'] if self.songs is not None else songs()['by_id']
+        return by_id.get(song_id) if isinstance(song_id, str) else None
 
 
 lock = threading.Lock()
 rooms = {}
 closed_codes = {}               # code -> when it closed
 misses = {}                     # address -> [timestamps]
+opens = {}                      # address -> [timestamps] of own rooms opened
 
 
 # ------------------------------- the songs -------------------------------
@@ -167,6 +206,12 @@ def sweep():
                     misses[address] = kept
                 else:
                     del misses[address]
+            for address, stamps in list(opens.items()):
+                kept = [t for t in stamps if now - t < MISS_WINDOW]
+                if kept:
+                    opens[address] = kept
+                else:
+                    del opens[address]
 
 
 def close(room):
@@ -183,10 +228,15 @@ def is_host(room, host):
     return isinstance(host, str) and secrets.compare_digest(room.host.encode(), host.encode())
 
 
-def tv_room(code, host):
-    """Under the lock. The room with this code, if `host` is its key; else None."""
+def tv_room(code, host, own=False):
+    """Under the lock. The room with this code, if `host` is its key and it is
+    the kind asked for — on the hosted library, or on songs of its own (`own`);
+    else None. The kinds do not mix: a host key from one is no use on the
+    other's path."""
     room = rooms.get(code) if isinstance(code, str) else None
-    return room if room is not None and is_host(room, host) else None
+    if room is None or not is_host(room, host) or (room.songs is not None) != own:
+        return None
+    return room
 
 
 def open_room(code, host):
@@ -198,14 +248,107 @@ def open_room(code, host):
             return room
         if len(rooms) >= MAX_ROOMS:
             # The oldest untouched one makes way: a TV that is still on keeps its room.
-            idle = [r for r in rooms.values() if r.watchers == 0]
+            # (Rooms on songs of their own go first, if any are idle.)
+            idle = [r for r in rooms.values() if r.watchers == 0 and r.songs is not None] \
+                or [r for r in rooms.values() if r.watchers == 0]
             if not idle:
                 return None
             close(min(idle, key=lambda r: r.touched))
+        return new_room()
+
+
+def new_room():
+    """Under the lock."""
+    room = Room()
+    while room.code in rooms:
         room = Room()
-        while room.code in rooms:
-            room = Room()
-        rooms[room.code] = room
+    rooms[room.code] = room
+    return room
+
+
+def text(value, limit):
+    """A name as given: printable, trimmed, no longer than `limit`."""
+    if not isinstance(value, (str, int)) or isinstance(value, bool):
+        return ''
+    return ''.join(ch for ch in str(value) if ch.isprintable()).strip()[:limit]
+
+
+def own_songs(rows):
+    """A TV's own song list as it was sent, cut down to what a guest is shown:
+    {'list', 'by_id'}, or None when it is not a list of songs at all."""
+    if not isinstance(rows, list) or not rows or len(rows) > MAX_OWN_SONGS:
+        return None
+    by_id = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            return None
+        song_id = row.get('id')
+        if not isinstance(song_id, str) or not song_id or len(song_id) > 400:
+            return None
+        duration = row.get('duration')
+        if not isinstance(duration, (int, float)) or isinstance(duration, bool) \
+                or not 0 <= duration < 86400:
+            duration = 0
+        by_id[song_id] = {
+            'id': song_id, 'artist': text(row.get('artist'), 200),
+            'title': text(row.get('title'), 200) or song_id[-200:],
+            'language': text(row.get('language'), 40), 'year': text(row.get('year'), 12),
+            'duration': round(duration), 'players': 2 if row.get('players') == 2 else 1,
+        }
+    return {'list': list(by_id.values()), 'by_id': by_id}
+
+
+class Busy(Exception):
+    """No room to be had just now; the message says why."""
+
+
+def open_own(code, host, brought, address):
+    """The room of a TV that brings its own songs: the one it had, with the
+    list it has now, or a new one. Busy when the budget for such rooms is
+    spent and nothing idle can make way."""
+    now = time.monotonic()
+    with lock:
+        room = tv_room(code, host, own=True)
+        own = [r for r in rooms.values() if r.songs is not None and r is not room]
+
+        def make_way(crowd, why):
+            idle = [r for r in crowd if r.watchers == 0]
+            if not idle:
+                raise Busy(why)
+            oldest = min(idle, key=lambda r: r.touched)
+            close(oldest)
+            own.remove(oldest)
+
+        if room is None:
+            stamps = [t for t in opens.get(address, []) if now - t < MISS_WINDOW]
+            if len(stamps) >= OPENS_ALLOWED:
+                opens[address] = stamps
+                raise Busy('too many rooms opened from here; wait a few minutes')
+            stamps.append(now)
+            opens[address] = stamps
+            while len([r for r in own if r.address == address]) >= MAX_OWN_PER_ADDRESS:
+                make_way([r for r in own if r.address == address], 'too many rooms open from here')
+            while len(own) >= MAX_OWN_ROOMS:
+                make_way(own, 'too many rooms open')
+        size = len(brought['list'])
+        while sum(len(r.songs['list']) for r in own) + size > MAX_OWN_TOTAL:
+            make_way(own, 'too many rooms open')
+
+        if room is None:
+            if len(rooms) >= MAX_ROOMS:
+                make_way(own, 'too many rooms open')
+            room = new_room()
+            room.address = address
+            room.songs = brought
+            return room
+        room.touch()
+        if room.songs['list'] != brought['list']:
+            # Another folder, or the same one with songs added: the phones
+            # read the list again, and what is no longer in it cannot be sung.
+            room.songs = brought
+            room.library += 1
+            room.queue = [item for item in room.queue if item['id'] in brought['by_id']]
+            room.bump()
         return room
 
 
@@ -238,7 +381,7 @@ def guest_room(code, address):
 
 def add(room, song_id, by, me):
     """Under the lock. The queued item, and whether it was already there."""
-    song = songs()['by_id'].get(song_id) if isinstance(song_id, str) else None
+    song = room.song(song_id)
     if song is None:
         return None, False
     for item in room.queue:
@@ -309,16 +452,16 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def body(self):
+    def body(self, limit=MAX_BODY):
         try:
             length = int(self.headers.get('Content-Length') or 0)
         except ValueError:
             return None
-        if length <= 0 or length > MAX_BODY:
+        if length <= 0 or length > limit:
             return None
         try:
             parsed = json.loads(self.rfile.read(length))
-        except ValueError:
+        except (ValueError, RecursionError):
             return None
         return parsed if isinstance(parsed, dict) else None
 
@@ -327,7 +470,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         parts = url.path.split('/')
         # '', '__room', kind, [code], [rest]
-        if len(parts) < 3 or parts[1] != '__room' or parts[2] not in ('tv', 'guest'):
+        if len(parts) < 3 or parts[1] != '__room' or parts[2] not in ('tv', 'own', 'guest'):
             return None
         if any(part in ('.', '..') for part in parts):
             return None
@@ -342,9 +485,9 @@ class Handler(BaseHTTPRequestHandler):
         """The room this caller may use, or None once the error has been sent.
         The TV proves the room is its own with the host key; a guest needs only
         the code, and pays for a wrong one."""
-        if kind == 'tv':
+        if kind != 'guest':
             with lock:
-                room = tv_room(code, host)
+                room = tv_room(code, host, own=kind == 'own')
         else:
             try:
                 room = guest_room(code, self.address())
@@ -432,7 +575,7 @@ class Handler(BaseHTTPRequestHandler):
         if route is None:
             return self.reply(404, NOT_FOUND)
         kind, code, rest, query = route
-        if kind == 'tv' and rest != 'events':
+        if kind != 'guest' and rest != 'events':
             return self.reply(404, NOT_FOUND)
 
         def first(name):
@@ -441,7 +584,7 @@ class Handler(BaseHTTPRequestHandler):
         room = self.room(kind, code, first('host'))
         if room is None:
             return None
-        if kind == 'tv':
+        if kind != 'guest':
             return self.events(room, tv=True)
         me = clean_me(first('me'))
         if rest == 'events':
@@ -451,19 +594,30 @@ class Handler(BaseHTTPRequestHandler):
         with lock:
             room.touch()
             state = room.state(me)
-        return self.reply(200, {'code': room.code, 'songs': songs()['list'], **state})
+            listed = room.library_list()
+        return self.reply(200, {'code': room.code, 'songs': listed, **state})
 
     def do_POST(self):                     # noqa: N802
         route = self.route()
         if route is None:
             return self.reply(404, NOT_FOUND)
         kind, code, rest, _query = route
-        body = self.body()
+        opening = kind != 'guest' and code == 'open' and not rest
+        body = self.body(MAX_OWN_BODY if opening and kind == 'own' else MAX_BODY)
         if body is None:
             return self.reply(400, BAD_REQUEST)
 
-        if kind == 'tv' and code == 'open' and not rest:
-            room = open_room(body.get('code'), body.get('host'))
+        if opening:
+            if kind == 'own':
+                brought = own_songs(body.get('songs'))
+                if brought is None:
+                    return self.reply(400, BAD_REQUEST)
+                try:
+                    room = open_own(body.get('code'), body.get('host'), brought, self.address())
+                except Busy as busy:
+                    return self.reply(503, {'error': str(busy)})
+            else:
+                room = open_room(body.get('code'), body.get('host'))
             if room is None:
                 return self.reply(503, {'error': 'too many rooms open'})
             with lock:

@@ -11,6 +11,11 @@
 #   ./scripts/deploy.sh --go --pull-charts # bring the server's gap fixes home
 #   ./scripts/deploy.sh --go --anyway      # ...even if main has moved past this commit
 #
+# ON THE SERVER ITSELF it works the same, without ssh: a machine that has
+# $REMOTE/app on its own disk is the server, and the files are copied in place.
+# HOST=local says so outright; HOST=somewhere-else overrides it. The song
+# options are the Mac's and are refused there: the box has no second library.
+#
 # THE SERVER OWNS THE LIBRARY. Songs are added there, from the app (songd
 # downloads them from USDB), and songs.json is built there from what is on the
 # server's disk. So the app goes up without songs.json, the server rescans
@@ -34,8 +39,17 @@
 set -e
 cd "$(dirname "$0")/.."
 
-HOST="${HOST:-linuxbox}"
 REMOTE="${REMOTE:-/srv/sing}"
+# Unset, and the library's home is on this disk: this is the server.
+if [ -z "${HOST:-}" ] && [ -d "$REMOTE/app" ]; then HOST=local; fi
+HOST="${HOST:-linuxbox}"
+if [ "$HOST" = local ]; then
+  DEST="$REMOTE"
+  remote() { sh -c "$1"; }
+else
+  DEST="$HOST:$REMOTE"
+  remote() { ssh "$HOST" "$1"; }
+fi
 SONGS="${SONGS:-$HOME/songs}"
 CHART_BACKUPS="${CHART_BACKUPS:-$HOME/songs-chart-backups}"
 
@@ -57,6 +71,14 @@ for arg in "$@"; do
   esac
 done
 [ -n "$DRY" ] && echo "== DRY RUN (add --go to transfer) =="
+if [ "$HOST" = local ]; then
+  echo "== on the server itself: copying into $REMOTE, no ssh =="
+  if [ -n "$PUSH_SONGS$PULL_SONGS$PULL" ]; then
+    echo "--push-songs, --pull-songs and --pull-charts move songs between the Mac" >&2
+    echo "and the server, and this is the server. Run them from the Mac." >&2
+    exit 2
+  fi
+fi
 
 # Two people deploy this box from two machines. Deploying a commit that main
 # has already moved past replaces their work with an older build, which is
@@ -79,22 +101,22 @@ fi
 # it happens to exist or not.
 npm run build
 
-ssh "$HOST" "mkdir -p $REMOTE/app $REMOTE/songs $REMOTE/gapd $REMOTE/roomd $REMOTE/songd $REMOTE/songd-state $REMOTE/chart-backups"
+remote "mkdir -p $REMOTE/app $REMOTE/songs $REMOTE/gapd $REMOTE/roomd $REMOTE/songd $REMOTE/songd-state $REMOTE/chart-backups"
 # The gap service. Two files, standard library only; the container mounts this
 # directory and runs gapd.py, so a deploy is how the service gets updated.
-rsync -av $DRY scripts/gapd.py scripts/fix_gap.py "$HOST:$REMOTE/gapd/"
+rsync -av $DRY scripts/gapd.py scripts/fix_gap.py "$DEST/gapd/"
 
 # Rooms, where phones add songs to the TV's queue: one file, standard library
 # only, the same way. The container needs a restart to pick it up:
 #   docker compose restart roomd
-rsync -av $DRY scripts/roomd.py "$HOST:$REMOTE/roomd/"
+rsync -av $DRY scripts/roomd.py "$DEST/roomd/"
 
 # The song downloader, the same way: its container holds only the runtime
 # (deploy/songd/Dockerfile), and runs the code in this directory. The scanner
 # and the overrides are here too, for the rescan below.
 rsync -av $DRY scripts/songd.py scripts/usdb.py scripts/timing.py \
   scripts/make_instrumentals.py scripts/scan_songs.py scripts/fix_gap.py \
-  scripts/gapd.py song-overrides.json "$HOST:$REMOTE/songd/"
+  scripts/gapd.py song-overrides.json "$DEST/songd/"
 # Songs only the Mac has: opt-in, and never replacing anything the server
 # has. rsync filter rules are first-match-wins, so the video excludes have to
 # come before the includes that would otherwise match the same files.
@@ -108,7 +130,7 @@ if [ -n "$PUSH_SONGS" ]; then
     --include='*.jpg' --include='*.jpeg' --include='*.png' \
     --include='*.mp4' --include='*.webm' \
     --exclude='*' \
-    "$SONGS/" "$HOST:$REMOTE/songs/"
+    "$SONGS/" "$DEST/songs/"
 fi
 
 # The app, last of the uploads and immediately before the rescan.
@@ -123,7 +145,7 @@ fi
 # An excluded file is also safe from --delete.
 echo
 echo "== the app =="
-rsync -av --delete $DRY --exclude=songs.json dist/ "$HOST:$REMOTE/app/"
+rsync -av --delete $DRY --exclude=songs.json dist/ "$DEST/app/"
 
 # The served song list, from what is on the server's disk. The scanner writes
 # through a temporary file and renames, so a browser fetching it at this
@@ -132,7 +154,7 @@ echo
 echo "== songs.json, rebuilt on the server =="
 if [ -n "$DRY" ]; then
   echo "(dry run: would rescan $REMOTE/songs into $REMOTE/app/songs.json)"
-elif ! ssh "$HOST" "SONG_OVERRIDES=$REMOTE/songd/song-overrides.json python3 -I $REMOTE/songd/scan_songs.py $REMOTE/songs $REMOTE/app/songs.json"; then
+elif ! remote "SONG_OVERRIDES=$REMOTE/songd/song-overrides.json python3 -I $REMOTE/songd/scan_songs.py $REMOTE/songs $REMOTE/app/songs.json"; then
   echo >&2
   echo "The rescan failed, and the app that is now live expects a manifest it" >&2
   echo "has not got: the song list will show a version error until this runs." >&2
@@ -146,7 +168,7 @@ if [ -n "$PULL_SONGS" ]; then
   echo
   echo "== songs the Mac does not have, from the server =="
   rsync -av $DRY --ignore-existing $VIDEO --exclude='.*' \
-    "$HOST:$REMOTE/songs/" "$SONGS/"
+    "$DEST/songs/" "$SONGS/"
 fi
 
 # Bringing corrections home, so UltraStar on the desktop plays them in time
@@ -156,7 +178,7 @@ if [ -n "$PULL" ]; then
   echo "== pulling charts back from the server =="
   if [ -n "$DRY" ]; then
     rsync -av --dry-run --include='*/' --include='*.txt' --exclude='*' \
-      "$HOST:$REMOTE/songs/" "$SONGS/"
+      "$DEST/songs/" "$SONGS/"
   else
     stamp=$(date +%Y%m%d-%H%M%S)
     dest="$CHART_BACKUPS/$stamp"
@@ -165,7 +187,7 @@ if [ -n "$PULL" ]; then
     rsync -a --include='*/' --include='*.txt' --exclude='*' "$SONGS/" "$dest/"
     echo "local charts backed up to $dest"
     rsync -av --include='*/' --include='*.txt' --exclude='*' \
-      "$HOST:$REMOTE/songs/" "$SONGS/"
+      "$DEST/songs/" "$SONGS/"
   fi
 fi
 

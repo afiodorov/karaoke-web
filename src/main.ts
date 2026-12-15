@@ -3807,6 +3807,7 @@ async function main(): Promise<void> {
   // The hosted library for whoever is signed in to it; for everyone else, and
   // with ?local in the address, the choice: sign in, or a folder of their own.
   hosted = await loadHosted();
+  if (hosted === 'ok') void offerSignOut();
   if (hosted !== 'ok' || new URLSearchParams(location.search).has('local')) {
     songs = [];
     const before = await remembered();
@@ -3881,6 +3882,19 @@ async function loadHosted(): Promise<Hosted> {
   }
   songs = manifest.songs;
   return 'ok';
+}
+
+/** Show Sign out, in Settings, where there is a session to end. A library
+ *  served without the sign-in (npm run dev) has none: only oauth2-proxy
+ *  answers 202 here. Signing out ends this site's session, not Google's. */
+async function offerSignOut(): Promise<void> {
+  const response = await fetch('/oauth2/auth', { cache: 'no-store' }).catch(() => null);
+  if (response?.status !== 202) return;
+  const button = element<HTMLButtonElement>('sign-out');
+  button.hidden = false;
+  button.addEventListener('click', () => {
+    location.assign(`/oauth2/sign_out?rd=${encodeURIComponent(location.pathname)}`);
+  });
 }
 
 /** Make a picked folder the library. Says how it is going in the dialog, and

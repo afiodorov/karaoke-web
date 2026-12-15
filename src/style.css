@@ -434,6 +434,7 @@ dialog label small.warn[hidden] { display: none; }
 /* The second microphone is only a question once there is a second singer. */
 #second-mic-row[hidden] { display: none; }
 dialog menu { padding: 0; margin: 22px 0 0; display: flex; justify-content: flex-end; }
+#sign-out { margin-right: auto; }
 output { color: var(--text); font-variant-numeric: tabular-nums; }
 
 /* "Getting it ready" on the sing screen, while the track loads. */

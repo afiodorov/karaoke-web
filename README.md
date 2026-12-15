@@ -18,7 +18,8 @@ visitor the app and a room for their phones (below) and nothing else. Chrome and
 next time; Firefox and Safari ask for it again; a phone cannot pick a folder
 at all. The header then says **Songs: *the folder***, which is also the way
 back to the choice. Add `?local` to the address to get the choice while
-signed in. Phones queue from the QR code here too: for that the names of the
+signed in, or press **Sign out** at the bottom of Settings: that signs this
+browser out of the site, not out of Google. Phones queue from the QR code here too: for that the names of the
 folder's songs — artist, title, language, year, length — are sent to the room
 server, which keeps them in memory for as long as the room lasts, and nothing
 else is. What a folder of your own does not have is the rest of what the

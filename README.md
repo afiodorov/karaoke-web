@@ -588,6 +588,7 @@ against the `.mp3`, which is what UltraStar does too.
 
 ### Two things to know before editing
 
+
 - **`src/pitch-processor.ts` is loaded by URL into the audio thread**, via
   `?worker&url` in `src/mic.ts`, and is bundled as its own self-contained
   chunk. Keep its globals declared locally and give it no *runtime* imports;
